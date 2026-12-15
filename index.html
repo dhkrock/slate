@@ -89,6 +89,9 @@
   .opts .k { flex: none; width: 5.2em; font-weight: 700; }
   .opts .k + span { flex: 1; min-width: 0; }
   .opts .sep { color: var(--hair); }
+  .lgr { display: block; }
+  .lgr + .lgr { margin-top: .35em; }
+  .lgn { color: var(--grey); }
   .lg[aria-pressed="false"] { color: var(--grey); text-decoration: line-through; }
   .pv[aria-pressed="false"] { color: var(--grey); }
   .pv[aria-pressed="true"] { color: var(--ink); background: linear-gradient(transparent 18%, var(--hl) 18%, var(--hl) 86%, transparent 86%); }
@@ -204,6 +207,7 @@
     .opts > div { flex-direction: column; gap: 0; margin-top: 8px; }
     .opts .k + span { display: flex; flex-wrap: wrap; gap: 0 16px; }
     .opts .sep { display: none; }
+    .opts .lgr { display: flex; flex-wrap: wrap; gap: 0 16px; width: 100%; align-items: baseline; }
     .opts .lg, .opts .pv, #onlymine { padding: 7px 2px; }
     .opts input { max-width: 100%; width: 100%; margin: 4px 0; }
     section h2 { font-size: .875rem; }
@@ -286,10 +290,25 @@ const LEAGUES = [
   { id: "cbb",  name: "College basketball", chip: "College BB",  path: "basketball/mens-college-basketball" },
   { id: "nhl",  name: "Hockey",            chip: "NHL",          path: "hockey/nhl" },
   { id: "mlb",  name: "Baseball",          chip: "MLB",          path: "baseball/mlb" },
-  { id: "epl",  name: "Premier League",    chip: "Premier Lg",   path: "soccer/eng.1" },
+  // soccer: leagues, then European club competitions, then domestic cups, then the Americas
+  { id: "epl",  name: "Premier League",    chip: "Premier Lg",   path: "soccer/eng.1", grp: "Soccer" },
+  { id: "liga", name: "La Liga",           chip: "La Liga",      path: "soccer/esp.1" },
+  { id: "sera", name: "Serie A",           chip: "Serie A",      path: "soccer/ita.1" },
+  { id: "bund", name: "Bundesliga",        chip: "Bundesliga",   path: "soccer/ger.1" },
+  { id: "lig1", name: "Ligue 1",           chip: "Ligue 1",      path: "soccer/fra.1" },
   { id: "ucl",  name: "Champions League",  chip: "Champions Lg", path: "soccer/uefa.champions" },
+  { id: "uel",  name: "Europa League",     chip: "Europa Lg",    path: "soccer/uefa.europa" },
+  { id: "uecl", name: "Conference League", chip: "Conference Lg", path: "soccer/uefa.europa.conf" },
+  { id: "fac",  name: "FA Cup",            chip: "FA Cup",       path: "soccer/eng.fa" },
+  { id: "efl",  name: "Carabao Cup",       chip: "Carabao Cup",  path: "soccer/eng.league_cup" },
+  { id: "cdr",  name: "Copa del Rey",      chip: "Copa del Rey", path: "soccer/esp.copa_del_rey" },
+  { id: "cit",  name: "Coppa Italia",      chip: "Coppa Italia", path: "soccer/ita.coppa_italia" },
+  { id: "dfb",  name: "DFB-Pokal",         chip: "DFB-Pokal",    path: "soccer/ger.dfb_pokal" },
+  { id: "cdf",  name: "Coupe de France",   chip: "Coupe de France", path: "soccer/fra.coupe_de_france" },
   { id: "mls",  name: "MLS",               chip: "MLS",          path: "soccer/usa.1" },
-  { id: "lol",  name: "League of Legends", chip: "LoL",          esports: true },
+  { id: "lmx",  name: "Liga MX",           chip: "Liga MX",      path: "soccer/mex.1" },
+  { id: "nwsl", name: "NWSL",              chip: "NWSL",         path: "soccer/usa.nwsl" },
+  { id: "lol",  name: "League of Legends", chip: "LoL",          esports: true, grp: "Esports" },
   { id: "cs2",  name: "Counter-Strike 2",  chip: "CS2",          esports: true, ps: "Counter-Strike 2" },
   { id: "val",  name: "Valorant",          chip: "Valorant",     esports: true, ps: "Valorant" },
   { id: "dota", name: "Dota 2",            chip: "Dota 2",       esports: true, ps: "Dota 2" },
@@ -613,7 +632,7 @@ function render() {
   for (const l of LEAGUES) {
     if (S.off.has(l.id)) continue;
     const data = S.data[l.id], k = l.esports ? "esports" : "sports";
-    if (data === undefined) { out[k] += section(l.name, null, `<p class="none">Loading...</p>`); loading = true; continue; }
+    if (data === undefined) { loading = true; continue; } // one note at the end, not thirty empty sections
     if (data.error) { out[k] += section(l.name, null, `<p class="none">Couldn't reach the feed. <button data-act="retry">Try again</button></p>`); continue; }
     if (!data.length) {
       if (l.id === "lol" && S.lolNext && !S.q && !S.onlyMine) {
@@ -636,6 +655,7 @@ function render() {
   }
   let html = out.sports;
   if (out.esports) html += `<h3 class="kicker">Esports</h3>` + out.esports;
+  if (loading) html += `<p class="none">Loading${shown ? " the rest" : ""}...</p>`;
   if (!shown && !loading) {
     html += `<p class="empty">${S.q || S.onlyMine ? "Nothing matches that." : "Nothing on the schedule."} Try another day.</p>`;
   }
@@ -643,8 +663,11 @@ function render() {
 }
 
 function renderLeagues() {
-  $("#leagues").innerHTML = LEAGUES.map((l) =>
-    `<button class="lg" data-l="${l.id}" aria-pressed="${!S.off.has(l.id)}">${esc(l.chip)}</button>`).join(`<span class="sep"> / </span>`);
+  // one line per group so twenty-odd names stay readable
+  const groups = [];
+  for (const l of LEAGUES) { if (l.grp || !groups.length) groups.push({ name: l.grp || "", ls: [] }); groups.at(-1).ls.push(l); }
+  $("#leagues").innerHTML = groups.map((g) => `<span class="lgr">${g.name ? `<span class="lgn">${esc(g.name)}:</span> ` : ""}`
+    + g.ls.map((l) => `<button class="lg" data-l="${l.id}" aria-pressed="${!S.off.has(l.id)}">${esc(l.chip)}</button>`).join(`<span class="sep"> / </span>`) + `</span>`).join("");
 }
 
 // Channel names come from whatever the day's listings carry, plus anything already saved.
