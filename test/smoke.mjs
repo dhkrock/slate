@@ -43,6 +43,20 @@ const summary = {
   plays: Array.from({ length: 60 }, (_, i) => ({ period: { displayValue: i < 30 ? "1st Quarter" : "2nd Quarter" }, clock: { displayValue: "5:" + String(i).padStart(2, "0") },
     team: { id: i % 2 ? "15" : "6" }, text: (i % 5 ? "Someone misses a jumper " : "Someone makes a layup ") + i, scoringPlay: i % 5 === 0, awayScore: i, homeScore: i })),
 };
+const mlbTeam = (h, id, ab, r, hits, e) => ({ homeAway: h, score: r, hits, errors: e, team: { id, abbreviation: ab, location: ab + "town", displayName: ab + "town " + ab },
+  linescores: Array.from({ length: 9 }, (_, i) => ({ displayValue: i === 2 ? r : "0" })) });
+const mlb = {
+  header: { competitions: [{ date: iso(-200), status: { type: { state: "post", detail: "Final", shortDetail: "Final" } }, competitors: [mlbTeam("home", "1", "NYY", "3", 7, 1), mlbTeam("away", "2", "BOS", "2", 5, 0)] }] },
+  boxscore: { teams: [], players: ["1", "2"].map((tid) => ({ team: { id: tid, abbreviation: tid === "1" ? "NYY" : "BOS", displayName: "T" + tid },
+    statistics: [{ type: "batting", labels: ["H-AB", "R"], athletes: [{ starter: true, athlete: { id: tid + "b", shortName: "B. Atter" }, stats: ["1-4", "1"] }], totals: ["7-33", "3"] },
+                 { type: "pitching", labels: ["IP", "ER"], athletes: [{ starter: true, athlete: { id: tid + "p", shortName: "P. Itcher" }, stats: ["9.0", "2"] }], totals: ["9.0", "2"] }] })) },
+  plays: [
+    { period: { type: "Top", number: 1, displayValue: "1st Inning" }, text: "Pitch 1 : Ball 1", summaryType: "P", team: { id: "2" } },
+    { period: { type: "Top", number: 1, displayValue: "1st Inning" }, text: "", type: { text: "End Batter/Pitcher" } },
+    { period: { type: "Top", number: 1, displayValue: "1st Inning" }, text: "Devers grounded out to second.", team: { id: "2" } },
+    { period: { type: "Bottom", number: 1, displayValue: "1st Inning" }, text: "Judge homered to left (410 feet).", scoringPlay: true, awayScore: 0, homeScore: 1, team: { id: "1" } },
+  ],
+};
 const b = await chromium.launch({ executablePath: process.env.CHROME || undefined });
 const p = await b.newPage({ viewport: { width: 900, height: 900 } });
 await p.clock.install({ time: now }); await p.clock.resume();
@@ -63,6 +77,7 @@ await p.route("**/*", (r) => {
     { id: 3, game: "Dota 2", when: iso(60), state: "pre", bo: 2, event: "Amateur Cup", tier: "d",
       away: { name: "Nobody", abbr: "NB", score: "", win: false }, home: { name: "Else", abbr: "EL", score: "", win: false }, streams: [] },
   ] });
+  if (u.includes("/summary?event=9")) return json(mlb);
   if (u.includes("/summary?event=")) return json(summary);
   if (u.includes("getSchedule")) return json(lolSched);
   if (u.includes("getLive")) return json(lolLive);
@@ -75,7 +90,8 @@ await p.waitForTimeout(800);
 await p.screenshot({ path: "test/a.png", fullPage: true });
 console.log((await p.innerText("main")).slice(0, 1500));
 // pick providers + only mine
-await p.click("#opts summary"); await p.click('[data-p="ESPN+"]'); await p.click('[data-p="Twitch"]'); await p.keyboard.press("m");
+await p.click("#opts summary"); await p.click('[data-p="ESPN+"]');
+if (!(await p.innerText("#optsum")).includes("1 channel marked")) errs.push("singular channel label: " + await p.innerText("#optsum")); await p.click('[data-p="Twitch"]'); await p.keyboard.press("m");
 await p.waitForTimeout(200);
 console.log("--- only mine ---\n" + await p.innerText("main"));
 await p.keyboard.press("m");
@@ -84,6 +100,13 @@ console.log("--- find dal ---\n" + await p.innerText("main"));
 await p.keyboard.press("Escape"); await p.keyboard.press("l"); await p.waitForTimeout(400);
 console.log("--- next day ---\n" + await p.innerText("main"));
 await p.keyboard.press("t"); await p.waitForTimeout(400);
+// keys that land on the document itself (no focused element) must still work
+const d0 = await p.innerText("#dateline");
+await p.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true })));
+await p.waitForTimeout(300);
+if ((await p.innerText("#dateline")) === d0) errs.push("keydown on document did nothing");
+await p.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true })));
+await p.waitForTimeout(300);
 await p.setViewportSize({ width: 360, height: 780 });
 if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push("listing scrolls sideways at 360px");
 const esLink = await p.locator('.ln a.gl', { hasText: "Vitality" }).getAttribute("href");
@@ -133,5 +156,17 @@ await p.screenshot({ path: "test/big.png", fullPage: true });
 await p.click("#theme");
 await p.click('.sz [data-sz="1"]');
 if (!(await p.innerText("main")).includes("PRO FOOTBALL")) errs.push("back to listings failed");
+// baseball game page
+await p.evaluate(() => { location.hash = "#/g/mlb/9"; }); await p.waitForTimeout(500);
+for (const d of await p.locator("details summary.tmh").all()) await d.click();
+const mt = await p.innerText("main");
+console.log("--- mlb ---\n" + mt.slice(0, 900));
+for (const want of ["Batting", "Pitching", "Top 1st Inning", "Bottom 1st Inning", "Judge homered"]) if (!mt.toLowerCase().includes(want.toLowerCase())) errs.push("mlb page missing: " + want);
+for (const bad of ["Pitch 1", "End Batter"]) if (mt.includes(bad)) errs.push("mlb page shows: " + bad);
+const head = await p.locator("table.ls tr").first().innerText();
+if (!/R\s+H\s+E/.test(head)) errs.push("mlb line score head: " + head);
+await p.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+await p.waitForTimeout(300);
+if (await p.evaluate(() => document.body.classList.contains("game"))) errs.push("Escape on document didn't leave game page");
 console.log("errors:", errs);
 await b.close();

@@ -664,7 +664,7 @@ function renderProviders() {
 
 function syncOpts() {
   const on = LEAGUES.filter((l) => !S.off.has(l.id)).length;
-  $("#optsum").textContent = `· ${on} of ${LEAGUES.length} sections · ${S.mine.size ? S.mine.size + " channels marked" : "no channels marked"}${S.onlyMine ? " · only mine" : ""}`;
+  $("#optsum").textContent = `· ${on} of ${LEAGUES.length} sections · ${S.mine.size ? S.mine.size + (S.mine.size === 1 ? " channel marked" : " channels marked") : "no channels marked"}${S.onlyMine ? " · only mine" : ""}`;
 }
 function setScale(v) {
   S.scale = v; store.set("scale", v);
@@ -781,7 +781,7 @@ function renderGame() {
   const plays = playsHTML(g.lg, s, abbr, A, H);
   const box = boxHTML(g.lg, s);
   const ts = teamStatsHTML(s, A, H);
-  const scoring = scoringHTML(s, abbr);
+  const scoring = scoringHTML(s, abbr, sportOf(g.lg));
   // While it's on, the action comes first. Afterwards, the box score.
   h += st.state === "in" ? floor + plays + box + ts : scoring + box + ts + plays;
   if (st.state === "pre" && !box && !plays) h += `<p class="none">Box score and play-by-play start at tipoff.</p>`;
@@ -799,9 +799,11 @@ function lineScoreHTML(A, H, sport) {
     const r = [`<b>${esc(c.team.abbreviation)}</b>`];
     for (let i = 0; i < n; i++) r.push(c.linescores?.[i]?.displayValue ?? "");
     r.push(c.score ?? "");
+    if (sport === "baseball") r.push(c.hits ?? "", c.errors ?? "");
     return r;
   };
-  return `<section class="gs"><h3>Line score</h3>${tableHTML(["", ...Array.from({ length: n }, (_, i) => label(i)), "T"], [row(A), row(H)], "ls")}</section>`;
+  const tail = sport === "baseball" ? ["R", "H", "E"] : ["T"];
+  return `<section class="gs"><h3>Line score</h3>${tableHTML(["", ...Array.from({ length: n }, (_, i) => label(i)), ...tail], [row(A), row(H)], "ls")}</section>`;
 }
 
 function athleteIndex(s) {
@@ -868,8 +870,11 @@ function playsHTML(lg, s, abbr, A, H) {
   // everything with a plays list: basketball, hockey, baseball
   let list = null;
   if (s.plays?.length) {
-    list = s.plays.map((p) => ({
-      per: p.period?.displayValue || "", clk: p.clock?.displayValue || "", tm: abbr[p.team?.id] || "",
+    const ball = sportOf(lg) === "baseball";
+    // Baseball feeds list every pitch and empty "end of at-bat" markers; keep only the at-bat results.
+    const src = ball ? s.plays.filter((p) => p.text && p.summaryType !== "P" && !/^Pitch \d+\s*:/.test(p.text)) : s.plays;
+    list = src.map((p) => ({
+      per: ball && p.period?.type ? `${p.period.type} ${p.period.displayValue || ""}`.trim() : p.period?.displayValue || "", clk: p.clock?.displayValue || "", tm: abbr[p.team?.id] || "",
       text: p.text || p.type?.text || "", sc: !!p.scoringPlay, score: `${p.awayScore ?? ""}-${p.homeScore ?? ""}`,
     }));
   } else if (s.commentary?.length) {
@@ -890,11 +895,13 @@ function playsHTML(lg, s, abbr, A, H) {
   return `<section class="gs"><h3>Play-by-play</h3>${ctl(total)}${body || `<p class="none">Nothing yet.</p>`}${more(shownOf)}</section>`;
 }
 
-function scoringHTML(s, abbr) {
+function scoringHTML(s, abbr, sport) {
   if (!s.scoringPlays?.length) return "";
   let per = null, body = "";
   for (const p of s.scoringPlays) {
-    const pd = p.period?.number ? `Quarter ${p.period.number}` : "";
+    const word = { hockey: "Period", soccer: "Half", baseball: "Inning" }[sport] || "Quarter";
+    const pn = p.period?.number, ot = (sport === "football" || sport === "basketball") && pn > 4;
+    const pd = pn ? (ot ? "Overtime" : `${word} ${pn}`) : "";
     if (pd !== per) { per = pd; body += `<h4>${esc(pd)}</h4>`; }
     body += `<div class="pl sc"><span class="clk">${esc(p.clock?.displayValue || "")}</span><span class="tm">${esc(p.team?.abbreviation || abbr[p.team?.id] || "")}</span><span class="tx">${esc(p.text)}</span><span class="scr">${esc(`${p.awayScore}-${p.homeScore}`)}</span></div>`;
   }
@@ -926,7 +933,7 @@ function boxHTML(lg, s) {
         return r;
       });
       if (grp.totals?.some((x) => x !== "")) { const t = ["Totals", ...cols.map(([, i]) => grp.totals[i] ?? "")]; t.cls = "tot"; rows.push(t); }
-      const title = grp.text || (grp.name ? cap(grp.name.replace(/([A-Z])/g, " $1").toLowerCase()) : "");
+      const title = grp.text || (grp.type ? cap(grp.type) : "") || (grp.name ? cap(grp.name.replace(/([A-Z])/g, " $1").toLowerCase()) : "");
       h += (title && (tp.statistics.length > 1) ? `<h5>${esc(title)}</h5>` : "") + tableHTML(["", ...cols.map(([l]) => l)], rows);
       if (dnp.length) h += `<p class="dnp">Did not play: ${dnp.map((a) => esc(a.athlete.shortName || a.athlete.displayName) + (a.reason ? ` (${esc(a.reason.toLowerCase())})` : "")).join(", ")}.</p>`;
     }
@@ -1013,7 +1020,7 @@ $("#q").oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); render(); 
 
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.target.matches("input")) { if (e.key === "Escape") { e.target.value = ""; S.q = ""; e.target.blur(); render(); } return; }
+  if (e.target instanceof Element && e.target.matches("input")) { if (e.key === "Escape") { e.target.value = ""; S.q = ""; e.target.blur(); render(); } return; }
   const k = e.key;
   if (R.g) {
     if (k === "Escape" || k === "Backspace") location.hash = "";
