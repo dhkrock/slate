@@ -814,7 +814,7 @@ function renderGame() {
   const scoring = scoringHTML(s, abbr, sportOf(g.lg));
   // While it's on, the action comes first. Afterwards, the box score.
   h += st.state === "in" ? floor + plays + box + ts : scoring + box + ts + plays;
-  if (st.state === "pre" && !box && !plays) h += `<p class="none">Box score and play-by-play start at tipoff.</p>`;
+  if (st.state === "pre" && !box && !plays) h += `<p class="none">Box score and play-by-play start at ${{ basketball: "tipoff", football: "kickoff", soccer: "kickoff", hockey: "puck drop", baseball: "first pitch" }[sportOf(g.lg)] || "the start"}.</p>`;
   const espn = s.header.links?.find((l) => (l.rel || []).includes("summary"))?.href;
   if (espn) h += `<p class="src"><a href="${esc(espn)}" rel="noopener" target="_blank">Full gamecast on ESPN</a></p>`;
   out.innerHTML = h + `</article>`;
