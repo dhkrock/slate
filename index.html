@@ -329,6 +329,7 @@ const store = {
 };
 const S = {
   day: startOfDay(new Date()),
+  followToday: true,
   off: new Set(store.get("off", ["wnba", "mlb"])),  // sections switched off
   mine: new Set(store.get("mine", [])),              // channels the reader gets
   onlyMine: store.get("onlyMine", false),
@@ -396,9 +397,11 @@ function espnGames(json) {
     const st = ev.status?.type || {};
     const away = side("away"), home = side("home");
     if (away.short === home.short) { away.short = away.name || away.short; home.short = home.name || home.short; }
+    const off = OFF.has(st.name);
     return {
       id: ev.id, when: ev.date, state: st.state, // pre | in | post
-      detail: st.shortDetail || "", away, home, tv,
+      detail: off ? offWord(st.name, st.shortDetail) : st.shortDetail || "", away, home, tv, off,
+      tba: c.timeValid === false || /^TB[AD]$/i.test(st.shortDetail || ""), neutral: !!c.neutralSite,
       link: ev.links?.find((l) => (l.rel || []).includes("summary"))?.href || ev.links?.[0]?.href || "",
     };
   });
@@ -536,6 +539,9 @@ async function loadAll({ quiet } = {}) {
 }
 
 function pruneCache() {
+  try { pruneCacheNow(); } catch {} // storage can be switched off entirely
+}
+function pruneCacheNow() {
   const keep = new Set([-1, 0, 1].map((n) => ymd(addDays(S.day, n))).concat(ymd(new Date())));
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i);
@@ -548,32 +554,44 @@ function pruneCache() {
 function schedule() {
   clearTimeout(S.timer);
   const live = Object.values(S.data).some((g) => Array.isArray(g) && g.some((x) => x.state === "in"));
-  S.timer = setTimeout(() => { if (!document.hidden) loadAll({ quiet: true }); else schedule(); }, live ? 30e3 : 300e3);
+  S.timer = setTimeout(() => { if (!document.hidden) refresh(); else schedule(); }, live ? 30e3 : 300e3);
+}
+
+// A page left open on "today" moves to the new day once yesterday's games are done.
+function refresh() {
+  const today = startOfDay(new Date());
+  const live = Object.values(S.data).some((g) => Array.isArray(g) && g.some((x) => x.state === "in"));
+  if (S.followToday && +S.day !== +today && !live) go(0); else loadAll({ quiet: true });
 }
 
 // ---- rendering ------------------------------------------------------------
 
+// Games that never happened or stopped: their scores mean nothing.
+const OFF = new Set(["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_CANCELLED", "STATUS_SUSPENDED", "STATUS_FORFEIT", "STATUS_ABANDONED"]);
+const offWord = (name, detail) => detail || cap(name.replace("STATUS_", "").toLowerCase());
 function timeCell(g) {
-  if (g.state === "pre") return g.detail === "Postponed" ? g.detail : apTime(new Date(g.when));
-  if (g.state === "post") return g.detail.replace(/^Final\/?/, "Final ").trim() || "Final";
+  if (g.off) return g.detail;
+  if (g.state === "pre") return g.tba ? "TBA" : apTime(new Date(g.when));
+  if (g.state === "post") return g.detail.replace(/^(Final|FT)\/?/, "Final ").trim() || "Final";
   return g.detail || "Live";
 }
 
 function teamHTML(t, g) {
   const cls = g.state === "post" ? (t.win ? "win" : "lose") : "";
   const rank = t.rank ? `<span class="rk">${t.rank}</span>&#8239;` : "";
-  const score = t.score !== "" && g.state !== "pre" ? " " + esc(t.score) : "";
+  const score = t.score !== "" && g.state !== "pre" && !g.off ? " " + esc(t.score) : "";
   return `<span class="${cls}" title="${esc(t.name)}">${rank}${esc(t.short)}${score}</span>`;
 }
 
 // Newspapers list a final winner-first: "Buffalo 4, Ottawa 3". Before and during, "Away at Home".
 function matchupHTML(g) {
-  const sep = g.vs ? " vs. " : " at ";
+  const sep = g.vs || g.neutral ? " vs. " : " at ";
+  if (g.off || g.state === "pre") return teamHTML(g.away, g) + sep + teamHTML(g.home, g);
   if (g.state === "post" && (g.home.win || g.away.win)) {
     const [w, l] = g.home.win ? [g.home, g.away] : [g.away, g.home];
     return `${teamHTML(w, g)}, ${teamHTML(l, g)}`;
   }
-  return teamHTML(g.away, g) + (g.state === "in" ? ", " : sep) + teamHTML(g.home, g);
+  return teamHTML(g.away, g) + (g.state === "post" && g.away.score !== "" ? ", " : g.state === "in" ? ", " : sep) + teamHTML(g.home, g);
 }
 
 function chHTML(g) {
@@ -588,8 +606,9 @@ function chHTML(g) {
 function matches(g, sectionName) {
   if (S.onlyMine && !g.tv.some((p) => S.mine.has(p.n))) return false;
   if (!S.q) return true;
-  const hay = [sectionName, g.group, g.away.short, g.away.abbr, g.away.name, g.home.short, g.home.abbr, g.home.name, ...g.tv.map((p) => p.n)].join(" ").toLowerCase();
-  return S.q.split(/\s+/).every((w) => hay.includes(w));
+  const hay = [sectionName, g.group, g.away.short, g.away.abbr, g.away.name, g.home.short, g.home.abbr, g.home.name, ...g.tv.map((p) => p.n)].join(" ");
+  const h = fold(hay);
+  return S.q.split(/\s+/).every((w) => h.includes(w));
 }
 
 const CAP = 6; // games shown per section before "show more"
@@ -657,7 +676,9 @@ function render() {
   if (out.esports) html += `<h3 class="kicker">Esports</h3>` + out.esports;
   if (loading) html += `<p class="none">Loading${shown ? " the rest" : ""}...</p>`;
   if (!shown && !loading) {
-    html += `<p class="empty">${S.q || S.onlyMine ? "Nothing matches that." : "Nothing on the schedule."} Try another day.</p>`;
+    html += S.onlyMine && !S.mine.size && !S.q
+      ? `<p class="empty">"Only what I get" is on, but no channels are marked yet. Open the filters and tap the channels you have.</p>`
+      : `<p class="empty">${S.q || S.onlyMine ? "Nothing matches that." : "Nothing on the schedule."} Try another day.</p>`;
   }
   $("#out").innerHTML = html;
 }
@@ -766,6 +787,12 @@ function tableHTML(head, rows, cls = "") {
     + `<tbody>${rows.map((r) => `<tr class="${r.cls || ""}">${r.map((c, i) => `<td>${i === 0 ? c : esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
+function whenText(d, tba) {
+  const day = startOfDay(d), today = startOfDay(new Date());
+  const date = +day === +today ? "Today" : `${AP_DAY[d.getDay()]} ${apDate(d)}`;
+  return `${date}, ${tba ? "time TBA" : apTime(d)}`;
+}
+
 function renderGame() {
   if (!R.g) return;
   const g = R.g, s = g.data, out = $("#out");
@@ -783,11 +810,12 @@ function renderGame() {
   const loc = (c) => c.team.location || c.team.displayName;
   const abbr = {};
   for (const c of [A, H]) abbr[c.team.id] = c.team.abbreviation;
-  document.title = `${A.team.abbreviation} at ${H.team.abbreviation} · slate.`;
+  document.title = `${A.team.abbreviation} ${comp.neutralSite ? "vs." : "at"} ${H.team.abbreviation} · slate.`;
 
   // headline, set like a paper: final winner first, otherwise away at home
+  const off = OFF.has(st.name), tba = comp.timeValid === false || /^TB[AD]$/i.test(st.shortDetail || st.detail || "");
   let head;
-  if (st.state === "pre") head = `${esc(loc(A))} at ${esc(loc(H))}`;
+  if (st.state === "pre" || off) head = `${esc(loc(A))} ${comp.neutralSite ? "vs." : "at"} ${esc(loc(H))}`;
   else {
     const [w, l] = st.state === "post" && H.winner ? [H, A] : [A, H];
     head = `${esc(loc(w))} ${esc(w.score)}, ${esc(loc(l))} ${esc(l.score)}`;
@@ -798,7 +826,7 @@ function renderGame() {
   const tv = bc.map((b) => { const n = b.media?.shortName || b.station; return n && n + (mk[b.market?.type] || ""); }).filter(Boolean);
   const gi = s.gameInfo || {};
   const dek = [
-    `<span class="${st.state === "in" ? "livetag" : ""}">${esc(st.state === "pre" ? apTime(new Date(comp.date)) : st.detail)}</span>`,
+    `<span class="${st.state === "in" ? "livetag" : ""}">${esc(st.state === "pre" && !off ? whenText(new Date(comp.date), tba) : st.detail)}</span>`,
     rec(A) && rec(H) ? esc(`${A.team.abbreviation} ${rec(A)}, ${H.team.abbreviation} ${rec(H)}`) : "",
     gi.venue ? esc(gi.venue.fullName + (gi.venue.address?.city ? ", " + gi.venue.address.city : "")) : "",
     gi.attendance ? `Att. ${gi.attendance.toLocaleString()}` : "",
@@ -806,7 +834,8 @@ function renderGame() {
   ].filter(Boolean).join(" · ");
 
   let h = `<article class="gm"><h2 class="hed">${head}</h2><p class="dek">${dek}</p>`;
-  h += lineScoreHTML(A, H, sportOf(g.lg));
+  if (off) h += `<p class="none">This game was ${esc(st.detail.toLowerCase())}.</p>`;
+  else h += lineScoreHTML(A, H, sportOf(g.lg));
   const floor = st.state === "in" ? onFloorHTML(g.lg, s, A, H) : "";
   const plays = playsHTML(g.lg, s, abbr, A, H);
   const box = boxHTML(g.lg, s);
@@ -814,7 +843,7 @@ function renderGame() {
   const scoring = scoringHTML(s, abbr, sportOf(g.lg));
   // While it's on, the action comes first. Afterwards, the box score.
   h += st.state === "in" ? floor + plays + box + ts : scoring + box + ts + plays;
-  if (st.state === "pre" && !box && !plays) h += `<p class="none">Box score and play-by-play start at ${{ basketball: "tipoff", football: "kickoff", soccer: "kickoff", hockey: "puck drop", baseball: "first pitch" }[sportOf(g.lg)] || "the start"}.</p>`;
+  if (!off && st.state === "pre" && !box && !plays) h += `<p class="none">Box score and play-by-play start at ${{ basketball: "tipoff", football: "kickoff", soccer: "kickoff", hockey: "puck drop", baseball: "first pitch" }[sportOf(g.lg)] || "the start"}.</p>`;
   const espn = s.header.links?.find((l) => (l.rel || []).includes("summary"))?.href;
   if (espn) h += `<p class="src"><a href="${esc(espn)}" rel="noopener" target="_blank">Full gamecast on ESPN</a></p>`;
   out.innerHTML = h + `</article>`;
@@ -946,6 +975,7 @@ function boxHTML(lg, s) {
   const keep = KEEP[sport];
   let h = "";
   for (const tp of P) {
+    if (!(tp.statistics || []).some((g) => g.athletes?.length)) continue; // postponed games list teams with nobody in them
     const did = "box-" + tp.team.id;
     h += `<details data-id="${did}"${R.open.has(did) ? " open" : ""}><summary class="tmh">${esc(tp.team.displayName)}</summary>`;
     for (const grp of tp.statistics || []) {
@@ -969,7 +999,7 @@ function boxHTML(lg, s) {
     }
     h += `</details>`;
   }
-  return `<section class="gs"><h3>Box score</h3>${h}</section>`;
+  return h && `<section class="gs"><h3>Box score</h3>${h}</section>`;
 }
 
 function soccerBoxHTML(s) {
@@ -1026,6 +1056,7 @@ window.addEventListener("hashchange", route);
 
 function go(n) {
   S.day = n === 0 ? startOfDay(new Date()) : addDays(S.day, n);
+  S.followToday = +S.day === +startOfDay(new Date());
   S.expanded.clear();
   loadAll();
 }
@@ -1047,7 +1078,8 @@ $("#providers").onclick = (e) => {
   store.set("mine", [...S.mine]);
   render();
 };
-$("#q").oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); render(); };
+const fold = (x) => x.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, ""); // "malaga" finds Málaga
+$("#q").oninput = (e) => { S.q = fold(e.target.value.trim()); render(); };
 
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1065,7 +1097,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "m") toggleOnlyMine();
   else if (k === "/") { e.preventDefault(); $("#opts").open = true; $("#q").focus(); }
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadAll({ quiet: true }); if (R.g) loadGame(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); if (R.g) loadGame(); } });
 
 // ---- go -------------------------------------------------------------------
 

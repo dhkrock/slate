@@ -6,13 +6,20 @@ const noon = new Date(); noon.setHours(12, 0, 0, 0);
 const now = +noon; // fixtures sit around local noon so day boundaries never split them
 const iso = (m) => new Date(now + m * 60e3).toISOString();
 const team = (h, a, s, w) => ({ homeAway: h, score: s, winner: w, curatedRank: { current: 99 }, team: { abbreviation: a, location: a + "ville", shortDisplayName: a + "s", displayName: a + "ville " + a + "s" } });
-const ev = (id, mins, state, detail, away, home, gb) => ({ id, date: iso(mins), status: { type: { state, shortDetail: detail } },
+const ev = (id, mins, state, detail, away, home, gb, x = {}) => ({ id, date: iso(mins), status: { type: { state, shortDetail: detail, name: x.name } },
   links: [{ rel: ["summary"], href: "https://www.espn.com/x/" + id }],
-  competitions: [{ competitors: [team("home", ...home), team("away", ...away)], geoBroadcasts: gb.map(([t, n]) => ({ market: { type: t }, media: { shortName: n } })) }] });
+  competitions: [{ timeValid: x.timeValid, neutralSite: x.neutral, competitors: [team("home", ...home), team("away", ...away)], geoBroadcasts: gb.map(([t, n]) => ({ market: { type: t }, media: { shortName: n } })) }] });
 const espn = {
   nfl: { events: [ev("1", 60, "pre", "", ["PIT", "0"], ["JAX", "0"], [["National", "ESPN"]]), ev("2", -120, "post", "Final", ["KC", "17", false], ["CIN", "24", true], [["National", "Fox"]])] },
   nba: { events: [ev("3", -30, "in", "Q2 4:12", ["MIL", "40"], ["DAL", "38"], [["Home", "KFAA-TV"], ["Away", "Bucks App"]]), ev("4", 30, "pre", "", ["PHI", "0"], ["ORL", "0"], [["National", "NBCSN"]])] },
   nhl: { events: [ev("5", 90, "pre", "", ["EDM", "0"], ["MTL", "0"], [["National", "ESPN+"]])] },
+  "college-football": { events: [
+    ev("20", 240, "pre", "TBD", ["OSU", "0"], ["TEX", "0"], [["National", "ESPN"]], { timeValid: false, neutral: true }),
+  ] },
+  "eng.1": { events: [
+    ev("21", -180, "post", "FT", ["Málaga", "1", false], ["CHE", "1", false], [["National", "Peacock"]]),
+    ev("22", -60, "post", "Postponed", ["LIV", "0", false], ["EVE", "0", false], [["National", "USA Net"]], { name: "STATUS_POSTPONED" }),
+  ] },
 };
 const lolSched = { data: { schedule: { events: [
   { startTime: iso(-20), state: "inProgress", type: "match", league: { name: "LCK", slug: "lck" }, match: { id: "m1", teams: [{ code: "T1", name: "T1", result: { gameWins: 1 } }, { code: "GEN", name: "Gen.G", result: { gameWins: 0 } }], strategy: { count: 3 } } },
@@ -62,7 +69,7 @@ const p = await b.newPage({ viewport: { width: 900, height: 900 } });
 await p.clock.install({ time: now }); await p.clock.resume();
 const errs = []; p.on("pageerror", (e) => errs.push(e.message)); p.on("console", (m) => m.type() === "error" && !m.text().includes("net::ERR_FAILED") && errs.push(m.text()));
 let nhlFailed = false;
-await p.route("**/*", (r) => {
+const handler = (r) => {
   const u = r.request().url();
   if (u.startsWith("https://slate.test/")) return r.fulfill({ contentType: "text/html", body: html });
   const json = (o) => r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
@@ -86,10 +93,19 @@ await p.route("**/*", (r) => {
   for (const k of Object.keys(espn)) if (u.includes("/" + k + "/scoreboard")) return json(espn[k]);
   if (u.includes("scoreboard")) return json({ events: [] });
   return r.abort();
-});
+};
+await p.route("**/*", handler);
 await p.goto("https://slate.test/");
 await p.waitForTimeout(800);
 await p.screenshot({ path: "test/a.png", fullPage: true });
+{ // odd game states
+  const lines = await p.locator(".ln").allInnerTexts();
+  const find = (t) => lines.find((l) => l.includes(t)) || "";
+  if (!/^TBA/.test(find("OSUville"))) errs.push("TBD game shows a time: " + find("OSUville"));
+  if (!find("OSUville").includes("OSUville vs. TEXville")) errs.push("neutral site game not 'vs.': " + find("OSUville"));
+  if (!/Postponed/.test(find("LIVville")) || /\d/.test(find("LIVville").replace(/^\S+/, ""))) errs.push("postponed game shows a score: " + find("LIVville"));
+  if (!find("Málagaville").includes("Málagaville 1, CHEville 1")) errs.push("draw reads wrong: " + find("Málagaville"));
+}
 if (!(await p.locator('[data-act="retry"]').count())) errs.push("no retry button after a failed feed");
 else { await p.click('[data-act="retry"]'); await p.waitForTimeout(500); if (await p.locator('[data-act="retry"]').count()) errs.push("retry didn't reload the feed"); }
 console.log((await p.innerText("main")).slice(0, 1500));
@@ -99,7 +115,9 @@ if (!(await p.innerText("#optsum")).includes("1 channel marked")) errs.push("sin
 await p.waitForTimeout(200);
 console.log("--- only mine ---\n" + await p.innerText("main"));
 await p.keyboard.press("m");
-await p.keyboard.press("/"); await p.keyboard.type("dal");
+await p.keyboard.press("/"); await p.keyboard.type("malaga");
+if (!(await p.innerText("main")).includes("Málagaville")) errs.push("accent-free search missed Málaga");
+await p.fill("#q", ""); await p.keyboard.type("dal");
 console.log("--- find dal ---\n" + await p.innerText("main"));
 await p.keyboard.press("Escape"); await p.keyboard.press("l"); await p.waitForTimeout(400);
 console.log("--- next day ---\n" + await p.innerText("main"));
@@ -160,6 +178,9 @@ await p.screenshot({ path: "test/big.png", fullPage: true });
 await p.click("#theme");
 await p.click('.sz [data-sz="1"]');
 if (!(await p.innerText("main")).includes("PRO FOOTBALL")) errs.push("back to listings failed");
+// postponed and TBD game pages
+await p.evaluate(() => { location.hash = "#/g/epl/22"; }); await p.waitForTimeout(400);
+await p.evaluate(() => { location.hash = "#/g/cfb/20"; }); await p.waitForTimeout(400);
 // baseball game page
 await p.evaluate(() => { location.hash = "#/g/mlb/9"; }); await p.waitForTimeout(500);
 for (const d of await p.locator("details summary.tmh").all()) await d.click();
@@ -174,5 +195,27 @@ if (!/R\s+H\s+E/.test(head)) errs.push("mlb line score head: " + head);
 await p.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 await p.waitForTimeout(300);
 if (await p.evaluate(() => document.body.classList.contains("game"))) errs.push("Escape on document didn't leave game page");
+// "only what I get" with no channels marked explains itself
+await p.evaluate(() => { location.hash = ""; }); await p.waitForTimeout(300);
+await p.evaluate(() => { let b; while ((b = document.querySelector(".pv[aria-pressed=true]"))) b.click(); });
+await p.keyboard.press("m"); await p.waitForTimeout(200);
+if (!(await p.innerText("main")).includes("no channels are marked")) errs.push("only-mine with no channels has no hint: " + (await p.innerText("main")).slice(0, 120));
+await p.keyboard.press("m");
+// storage switched off entirely (some privacy settings throw on any access)
+const p2 = await b.newPage();
+await p2.addInitScript(() => { Object.defineProperty(window, "localStorage", { get() { throw new DOMException("denied", "SecurityError"); } }); });
+p2.on("pageerror", (e) => errs.push("no-storage: " + e.message));
+await p2.clock.install({ time: now }); await p2.clock.resume();
+await p2.route("**/*", handler);
+await p2.goto("https://slate.test/"); await p2.waitForTimeout(800);
+if (!(await p2.innerText("main")).toLowerCase().includes("pro football")) errs.push("no-storage: listings didn't load");
+await p2.click("#theme"); await p2.click("#next"); await p2.waitForTimeout(300);
+// left open past midnight on "today": moves to the new day
+await p2.evaluate(() => { for (const id of ["nba", "lol", "cs2"]) document.querySelector(`[data-l="${id}"]`).click(); }); // nothing live
+await p2.click("#today"); await p2.waitForTimeout(300);
+const before2 = await p2.innerText("#dateline");
+await p2.clock.fastForward("24:00:00"); await p2.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await p2.waitForTimeout(500);
+if ((await p2.innerText("#dateline")) === before2) errs.push("page left open didn't move to the new day");
+await p2.close();
 console.log("errors:", errs);
 await b.close();
