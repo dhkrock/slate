@@ -1,0 +1,1062 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>slate. what's on, and where</title>
+<meta name="description" content="The day's games and the channel or streaming service that has each one. Sports and esports, set like a newspaper listing.">
+<link rel="preconnect" href="https://site.api.espn.com" crossorigin>
+<link rel="preconnect" href="https://esports-api.lolesports.com" crossorigin>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ffffff'/%3E%3Ctext x='3' y='13.5' font-family='Georgia,serif' font-weight='700' font-size='15' fill='%231b1a17'%3Es%3C/text%3E%3Crect x='11' y='10' width='3' height='3' fill='%23b3261e'/%3E%3C/svg%3E">
+<style>
+  /*
+    Set like the "Sports on TV" box in a newspaper: a serif nameplate, agate-sized
+    listings, dot leaders out to the channel, AP-style times. One spot colour.
+    Only fonts already on the machine, so nothing to download.
+  */
+  :root {
+    --paper: #ffffff;
+    --ink: #1b1a17;
+    --grey: #666666;
+    --hair: #b8b8b8;
+    --spot: #b3261e;
+    --hl: #f7e38a;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Charter, Georgia, serif;
+    --agate: "Franklin Gothic Book", "Franklin Gothic", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  /* Dark follows the system until the reader picks one with the switch. */
+  :root[data-theme="dark"] { --paper: #1a1917; --ink: #e9e4d8; --grey: #9a9386; --hair: #3d3a34; --spot: #ef6a5e; --hl: #5a4c12; color-scheme: dark; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #1a1917; --ink: #e9e4d8; --grey: #9a9386; --hair: #3d3a34; --spot: #ef6a5e; --hl: #5a4c12; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; font-size: calc(100% * var(--scale, 1)); }
+  body {
+    margin: 0 auto; padding: 18px 22px 60px; max-width: 1040px;
+    background: var(--paper); color: var(--ink);
+    font: 1.125rem/1.38 var(--serif);
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+  a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:hover { color: var(--spot); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:hover { color: var(--spot); }
+  :focus-visible { outline: 1px dashed var(--ink); outline-offset: 2px; }
+
+  /* nameplate */
+  .plate { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0 20px; }
+  .plate h1 {
+    margin: 0; font: 700 4rem/0.9 var(--serif); letter-spacing: -0.035em;
+  }
+  .plate h1 a { text-decoration: none; color: inherit; }
+  .plate h1 a:hover { color: inherit; }
+  .plate h1 i { color: var(--spot); font-style: normal; }
+  .plate .tag { font-style: italic; color: var(--grey); text-align: right; max-width: 22ch; line-height: 1.25; }
+  .folio {
+    /* three fixed columns, so the day buttons stay centred whatever the date says */
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 2px 16px;
+    margin-top: 10px; padding: 3px 0 2px;
+    border-top: 3px solid var(--ink); border-bottom: 1px solid var(--ink);
+    font: 0.875rem/1.5 var(--agate); text-transform: uppercase; letter-spacing: .08em;
+  }
+  .folio nav { display: flex; gap: 14px; align-items: baseline; grid-column: 2; }
+  .folio #back { grid-column: 2; }
+  .folio .tools { grid-column: 3; justify-self: end; display: inline-flex; gap: 18px; align-items: center; }
+  .folio #today { min-width: 4.5em; }
+  .folio #prev, .folio #next { min-width: 4.6em; }
+  .folio #prev { text-align: right; }
+  .folio #next { text-align: left; }
+  .folio nav button, #back { padding: 6px 2px; }
+  .folio nav button { text-transform: uppercase; letter-spacing: .08em; }
+  .folio nav .on { text-decoration: underline; text-underline-offset: 3px; }
+
+  /* the clip-and-save box */
+  .opts {
+    margin: 14px 0 6px; padding: 8px 10px; border: 1px dashed var(--hair);
+    font: 1rem/1.75 var(--agate);
+  }
+  .opts > div { display: flex; gap: 0 10px; margin-top: 4px; }
+  .opts summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+  .opts:not([open]) { padding-top: 4px; padding-bottom: 4px; }
+  .opts button { padding: 4px 2px; }
+  .more { font: 0.9375rem/1.5 var(--agate); text-decoration: underline; text-underline-offset: 3px; padding: 8px 0 2px; }
+  #theme { text-transform: uppercase; letter-spacing: .08em; padding: 6px 2px; }
+  .sz { display: inline-flex; gap: 8px; align-items: baseline; }
+  .sz button { padding: 2px 4px; text-transform: none; letter-spacing: 0; line-height: 1; }
+  .sz button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+  .opts .k { flex: none; width: 5.2em; font-weight: 700; }
+  .opts .k + span { flex: 1; min-width: 0; }
+  .opts .sep { color: var(--hair); }
+  .lg[aria-pressed="false"] { color: var(--grey); text-decoration: line-through; }
+  .pv[aria-pressed="false"] { color: var(--grey); }
+  .pv[aria-pressed="true"] { color: var(--ink); background: linear-gradient(transparent 18%, var(--hl) 18%, var(--hl) 86%, transparent 86%); }
+  .opts input {
+    font: inherit; color: inherit; background: transparent; width: 15em; max-width: 50%;
+    border: 0; border-bottom: 1px solid var(--grey); border-radius: 0; padding: 0 1px; outline: none;
+  }
+  .opts input:focus { border-bottom-color: var(--ink); }
+  .opts .hint { color: var(--grey); }
+
+  /* listings: two newspaper columns when there's room */
+  main { columns: 2 380px; column-gap: 34px; column-rule: 1px solid var(--hair); margin-top: 8px; }
+  section { break-inside: avoid; padding-top: 22px; }
+  section h2 {
+    margin: 0 0 3px; padding-top: 3px; border-top: 2px solid var(--ink);
+    font: 700 0.9375rem/1.6 var(--agate); text-transform: uppercase; letter-spacing: .1em;
+    display: flex; justify-content: space-between;
+  }
+  section h2 small { font-weight: 400; color: var(--spot); letter-spacing: .06em; white-space: nowrap; padding-left: 10px; }
+  .kicker { break-inside: avoid; column-span: all; font: italic 700 1.6rem/1.1 var(--serif); margin: 18px 0 0; padding-bottom: 2px; border-bottom: 1px solid var(--ink); }
+
+  .ln { display: grid; grid-template-columns: 5.6em 1fr; gap: 0 10px; padding: 7px 0; border-bottom: 1px solid color-mix(in srgb, var(--hair) 40%, transparent); }
+  .ln .t { font: 1rem/1.5 var(--agate); color: var(--grey); white-space: nowrap; }
+  .ln.live .t { color: var(--spot); font-weight: 700; }
+  .ln .m { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; }
+  .ln .who { flex: none; max-width: 100%; }
+  .ln .lead { flex: 1 1 12px; min-width: 12px; margin: 0 5px; border-bottom: 1.5px dotted var(--hair); transform: translateY(-3px); }
+  .ln .ch { flex: 0 1 auto; margin-left: auto; text-align: right; font: 1rem/1.5 var(--agate); }
+  .ln .ch b { font-weight: 700; }
+  .ln .ch .hl { background: linear-gradient(transparent 15%, var(--hl) 15%, var(--hl) 88%, transparent 88%); }
+  .ln .ch i { font-style: normal; color: var(--grey); font-size: 0.875rem; }
+  .ln .rk { font-size: 0.875rem; color: var(--grey); vertical-align: 1px; }
+  .ln.post .lose { color: var(--grey); }
+  .ln.post .win { font-weight: 700; }
+  .ln .bo { color: var(--grey); font-size: 0.9375rem; }
+  .none { color: var(--grey); font-style: italic; margin: 2px 0 4px; }
+  .empty { column-span: all; font-style: italic; color: var(--grey); padding: 20px 0; }
+
+  footer {
+    margin-top: 36px; padding-top: 6px; border-top: 3px double var(--ink);
+    font: 0.9375rem/1.6 var(--agate); color: var(--grey);
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px;
+  }
+  footer .kh summary { cursor: pointer; }
+  footer dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 6px 0 0; }
+  footer dd { margin: 0; }
+  footer kbd { font: 0.875rem var(--mono); color: var(--ink); border-bottom: 1px solid var(--hair); }
+
+  /* game page */
+  #back { display: none; text-transform: uppercase; letter-spacing: .08em; }
+  body.game #back { display: inline; }
+  body.game .folio nav, body.game .opts, body.game #stamp { display: none; }
+  body.game main { columns: auto; column-rule: none; }
+  a.gl { text-decoration: none; }
+  a.gl:hover { text-decoration: underline; color: inherit; }
+  .gm { max-width: 760px; }
+  .gm .hed { font: 700 2.6rem/1.05 var(--serif); letter-spacing: -.02em; margin: 18px 0 6px; }
+  .gm .dek { font: 1rem/1.5 var(--agate); color: var(--grey); margin: 0 0 6px; }
+  .gm .livetag { color: var(--spot); font-weight: 700; }
+  .gs { padding-top: 14px; }
+  .gs h3 { margin: 0 0 4px; padding-top: 3px; border-top: 2px solid var(--ink); font: 700 0.9375rem/1.6 var(--agate); text-transform: uppercase; letter-spacing: .1em; }
+  .gs h4 { font: italic 700 1.125rem/1.3 var(--serif); margin: 12px 0 2px; }
+  .gs h4.tmh { font-size: 1.3rem; margin-top: 14px; }
+  .gs h5 { font: 700 0.875rem/1.4 var(--agate); text-transform: uppercase; letter-spacing: .08em; color: var(--grey); margin: 8px 0 1px; }
+  .tw { overflow-x: auto; }
+  table.bx { border-collapse: collapse; font: 0.9375rem/1.45 var(--agate); font-variant-numeric: tabular-nums; width: 100%; }
+  .bx th { font-weight: 700; text-align: right; padding: 3px 0 3px 12px; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+  .bx td { text-align: right; padding: 4px 0 4px 12px; white-space: nowrap; border-bottom: 1px dotted var(--hair); }
+  .bx th:first-child, .bx td:first-child { text-align: left; padding-left: 0; width: 100%; }
+  /* wide box scores scroll sideways on phones; the player's name stays put */
+  .bx th:first-child, .bx td:first-child { position: sticky; left: 0; background: var(--paper); padding-right: 8px; z-index: 1; }
+  .bx tr.bench td { border-top: 1px solid var(--grey); }
+  .bx tr.tot td { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: 0; }
+  .bx.ls { width: auto; }
+  .bx.ls td:first-child { width: auto; padding-right: 14px; }
+  .bx.tsx { max-width: 460px; }
+  .bx .pos { color: var(--grey); font-size: 0.875rem; }
+  .dnp, .fl { font: 0.9375rem/1.5 var(--agate); margin: 4px 0; }
+  .dnp { color: var(--grey); }
+  .fl .dim { color: var(--grey); font-size: 0.875rem; }
+  .ctl { font: 0.9375rem/1.5 var(--agate); margin: 2px 0 6px; }
+  .ctl button { text-decoration: underline; text-underline-offset: 2px; }
+  .pl { display: grid; grid-template-columns: 4.2em 3.4em 1fr auto; gap: 0 10px; font: 1.0625rem/1.5 var(--serif); padding: 6px 0; border-bottom: 1px dotted var(--hair); }
+  .pl .clk, .pl .tm, .pl .scr { font: 0.9375rem/1.6 var(--agate); color: var(--grey); white-space: nowrap; }
+  .pl .tm { font-weight: 700; }
+  .pl.sc .tx { font-weight: 700; }
+  .pl.sc .scr { color: var(--ink); font-weight: 700; }
+  details { border-bottom: 1px dotted var(--hair); padding: 3px 0; }
+  .gs details > summary.tmh { font: italic 700 1.3rem/1.4 var(--serif); padding: 8px 0; }
+  details summary { cursor: pointer; font: 1rem/1.5 var(--agate); }
+  details .pl { grid-template-columns: 3.6em 1fr; border: 0; padding-left: 1em; }
+  .src { font: 0.9375rem/1.5 var(--agate); margin-top: 18px; }
+  .dim { color: var(--grey); }
+
+  @media (hover: none) { footer .kh { display: none; } }
+  @media (max-width: 620px) {
+    body { padding: 12px 14px 48px; }
+    .plate h1 { font-size: 3rem; }
+    .plate .tag { font-size: 1rem; }
+    .opts > div { flex-wrap: wrap; }
+    .opts .k { width: auto; }
+    .ln { grid-template-columns: 4.2em 1fr; }
+    .ln .m { flex-wrap: wrap; }
+    .ln .lead { display: none; }
+    .ln .ch { flex-basis: 100%; text-align: left; }
+    .gm .hed { font-size: 2rem; }
+    .folio { grid-template-columns: 1fr; gap: 0; }
+    .folio #dateline, .folio nav, .folio #back { grid-column: 1; }
+    .folio #prev { text-align: left; }
+    .folio .tools { grid-column: 1; justify-self: start; }
+    .folio nav { gap: 10px; }
+    .opts { padding: 6px 8px; }
+    .opts > div { flex-direction: column; gap: 0; margin-top: 8px; }
+    .opts .k + span { display: flex; flex-wrap: wrap; gap: 0 16px; }
+    .opts .sep { display: none; }
+    .opts .lg, .opts .pv, #onlymine { padding: 7px 2px; }
+    .opts input { max-width: 100%; width: 100%; margin: 4px 0; }
+    section h2 { font-size: .875rem; }
+    .gs h3 { font-size: .875rem; }
+    .pl { grid-template-columns: 3.4em 2.8em 1fr; }
+    .pl .scr { grid-column: 3; }
+    .bx.ls { width: 100%; }
+    .pl { grid-template-columns: 3.2em 2.6em 1fr auto; }
+  }
+</style>
+<script>
+  // Before first paint, so a saved theme or text size doesn't flash.
+  try {
+    const t = JSON.parse(localStorage.getItem("slate:theme")); if (t) document.documentElement.dataset.theme = t;
+    const z = JSON.parse(localStorage.getItem("slate:scale")); if (z) document.documentElement.style.setProperty("--scale", z);
+  } catch {}
+</script>
+</head>
+<body>
+
+<header>
+  <div class="plate">
+    <h1><a href="./" id="home" title="Back to today's listings">slate<i>.</i></a></h1>
+    <p class="tag">Who's playing, and what channel it's on.</p>
+  </div>
+  <div class="folio">
+    <span id="dateline"></span>
+    <button id="back">‹ All listings</button>
+    <nav aria-label="Day">
+      <button id="prev" title="Previous day (h)"></button>
+      <button id="today" title="Today (t)">Today</button>
+      <button id="next" title="Next day (l)"></button>
+    </nav>
+    <span class="tools">
+    <button id="theme" aria-label="Switch between light and dark"></button>
+    <span class="sz" role="group" aria-label="Text size">Text
+      <button data-sz="1" aria-label="Normal text" style="font-size:.85rem">A</button>
+      <button data-sz="1.15" aria-label="Large text" style="font-size:1.05rem">A</button>
+      <button data-sz="1.32" aria-label="Largest text" style="font-size:1.3rem">A</button>
+    </span>
+    </span>
+  </div>
+</header>
+
+<details class="opts" id="opts">
+  <summary>Filters and your channels <span id="optsum" class="hint"></span></summary>
+  <div><span class="k">Sections</span><span id="leagues"></span></div>
+  <div><span class="k">I get</span><span id="providers"><span class="hint">reading the listings...</span></span></div>
+  <div><span class="k">Find</span><span><input id="q" type="search" placeholder="team, league or channel" autocomplete="off" spellcheck="false">
+    &nbsp;<button id="onlymine" aria-pressed="false" title="Only show games on channels you get (m)"></button></span></div>
+</details>
+
+<main id="out" aria-live="polite"></main>
+
+<footer>
+  <span>Listings from ESPN, LoL Esports and PandaScore, with esports match links from <a href="https://liquipedia.net" rel="noopener" target="_blank">Liquipedia</a> (CC BY-SA); none of them has anything to do with this page. Local channels depend on where you live, and blackouts apply.</span>
+  <span id="stamp"></span>
+  <details class="kh"><summary>Keyboard shortcuts</summary>
+    <dl>
+      <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>previous or next day</dd>
+      <dt><kbd>T</kbd></dt><dd>back to today</dd>
+      <dt><kbd>/</kbd></dt><dd>search teams, leagues and channels</dd>
+      <dt><kbd>M</kbd></dt><dd>only games on channels you get</dd>
+      <dt><kbd>R</kbd></dt><dd>refresh now</dd>
+      <dt><kbd>Esc</kbd></dt><dd>leave a game page</dd>
+    </dl>
+  </details>
+</footer>
+
+<script>
+"use strict";
+
+// ---- config ---------------------------------------------------------------
+
+const LEAGUES = [
+  { id: "nfl",  name: "Pro football",      chip: "NFL",          path: "football/nfl" },
+  { id: "cfb",  name: "College football",  chip: "College FB",   path: "football/college-football" },
+  { id: "nba",  name: "Pro basketball",    chip: "NBA",          path: "basketball/nba" },
+  { id: "wnba", name: "WNBA",              chip: "WNBA",         path: "basketball/wnba" },
+  { id: "cbb",  name: "College basketball", chip: "College BB",  path: "basketball/mens-college-basketball" },
+  { id: "nhl",  name: "Hockey",            chip: "NHL",          path: "hockey/nhl" },
+  { id: "mlb",  name: "Baseball",          chip: "MLB",          path: "baseball/mlb" },
+  { id: "epl",  name: "Premier League",    chip: "Premier Lg",   path: "soccer/eng.1" },
+  { id: "ucl",  name: "Champions League",  chip: "Champions Lg", path: "soccer/uefa.champions" },
+  { id: "mls",  name: "MLS",               chip: "MLS",          path: "soccer/usa.1" },
+  { id: "lol",  name: "League of Legends", chip: "LoL",          esports: true },
+  { id: "cs2",  name: "Counter-Strike 2",  chip: "CS2",          esports: true, ps: "Counter-Strike 2" },
+  { id: "val",  name: "Valorant",          chip: "Valorant",     esports: true, ps: "Valorant" },
+  { id: "dota", name: "Dota 2",            chip: "Dota 2",       esports: true, ps: "Dota 2" },
+];
+// The slate-esports Worker (see worker/). Leave empty to hide CS2, Valorant and Dota 2.
+const ESPORTS_API = "https://slate-esports.dhkrock.workers.dev";
+const TIERS = new Set(["s", "a", "b", "c"]); // PandaScore tournament tiers worth listing; d is mostly amateur
+if (!ESPORTS_API) for (let i = LEAGUES.length - 1; i >= 0; i--) if (LEAGUES[i].ps) LEAGUES.splice(i, 1);
+const LOL_KEY = "0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z"; // public key the lolesports.com site itself ships
+const LOL = "https://esports-api.lolesports.com/persisted/gw/";
+const CACHE = "d2"; // bump when the stored game shape changes
+
+// ---- state ----------------------------------------------------------------
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("slate:" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("slate:" + k, JSON.stringify(v)); } catch {} },
+};
+const S = {
+  day: startOfDay(new Date()),
+  off: new Set(store.get("off", ["wnba", "mlb"])),  // sections switched off
+  mine: new Set(store.get("mine", [])),              // channels the reader gets
+  onlyMine: store.get("onlyMine", false),
+  q: "",
+  data: {},     // league id -> games[] for the day on screen
+  expanded: new Set(), // sections showing every game
+  scale: store.get("scale", 1),
+  lolNext: null,
+  timer: 0,
+};
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return startOfDay(x); }
+function ymd(d) { return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0"); }
+function sameDay(a, b) { return ymd(a) === ymd(b); }
+
+// AP style, the way a sports desk writes it: "Dec. 14", "7 p.m.", "7:30 p.m.", "noon".
+const AP_MON = ["Jan.", "Feb.", "March", "April", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec."];
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const AP_DAY = ["Sun.", "Mon.", "Tue.", "Wed.", "Thu.", "Fri.", "Sat."];
+function apDate(d) { return `${AP_MON[d.getMonth()]} ${d.getDate()}`; }
+function apTime(d) {
+  const h = d.getHours(), m = d.getMinutes();
+  if (h === 12 && m === 0) return "noon";
+  if (h === 0 && m === 0) return "midnight";
+  return `${h % 12 || 12}${m ? ":" + String(m).padStart(2, "0") : ""} ${h < 12 ? "a.m." : "p.m."}`;
+}
+
+// ---- fetching -------------------------------------------------------------
+// Every section is fetched in parallel. A cached copy (if any) paints first,
+// then the network copy replaces it as soon as it lands.
+
+async function getJSON(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+function espnGames(json) {
+  return (json.events || []).map((ev) => {
+    const c = ev.competitions?.[0] || {};
+    const side = (h) => {
+      const t = (c.competitors || []).find((x) => x.homeAway === h) || {};
+      const tm = t.team || {};
+      return {
+        // "Pittsburgh", "Sacred Heart". Two teams from one city keep their nickname.
+        short: tm.location || tm.shortDisplayName || tm.abbreviation || "?",
+        nick: tm.shortDisplayName || "",
+        abbr: tm.abbreviation || "",
+        name: tm.displayName || "",
+        score: t.score ?? "",
+        win: !!t.winner,
+        rank: t.curatedRank?.current && t.curatedRank.current < 99 ? t.curatedRank.current : 0,
+      };
+    };
+    const tv = [];
+    for (const g of c.geoBroadcasts || []) {
+      const n = g.media?.shortName;
+      if (n && !tv.some((x) => x.n === n)) tv.push({ n, mk: (g.market?.type || "").toLowerCase() });
+    }
+    if (!tv.length) for (const b of c.broadcasts || []) for (const n of b.names || []) tv.push({ n, mk: b.market || "" });
+    const st = ev.status?.type || {};
+    const away = side("away"), home = side("home");
+    if (away.short === home.short) { away.short = away.name || away.short; home.short = home.name || home.short; }
+    return {
+      id: ev.id, when: ev.date, state: st.state, // pre | in | post
+      detail: st.shortDetail || "", away, home, tv,
+      link: ev.links?.find((l) => (l.rel || []).includes("summary"))?.href || ev.links?.[0]?.href || "",
+    };
+  });
+}
+
+async function loadEspn(lg, day) {
+  const games = espnGames(await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${lg.path}/scoreboard?dates=${ymd(day)}&limit=200`));
+  for (const g of games) g.link = `#/g/${lg.id}/${g.id}`; // our own game page
+  return games;
+}
+
+async function loadLol(day) {
+  const h = { headers: { "x-api-key": LOL_KEY } };
+  const [sched, live] = await Promise.all([
+    getJSON(LOL + "getSchedule?hl=en-US", h),
+    getJSON(LOL + "getLive?hl=en-US", h).catch(() => null),
+  ]);
+  const streams = {};
+  for (const e of live?.data?.schedule?.events || []) {
+    const seen = new Set();
+    streams[e.match?.id || e.id] = (e.streams || [])
+      .filter((s) => s.locale?.startsWith("en") && !seen.has(s.provider) && seen.add(s.provider))
+      .map((s) => ({
+        n: s.provider === "twitch" ? "Twitch" : s.provider === "youtube" ? "YouTube" : s.provider,
+        url: s.provider === "twitch" ? "https://twitch.tv/" + s.parameter : s.provider === "youtube" ? "https://youtube.com/watch?v=" + s.parameter : "",
+        mk: "",
+      }));
+  }
+  const all = (sched?.data?.schedule?.events || []).filter((e) => e.type === "match");
+  const next = all.find((e) => new Date(e.startTime) > day && !sameDay(new Date(e.startTime), day));
+  S.lolNext = next ? { when: next.startTime, league: next.league.name } : null;
+  return all
+    .filter((e) => sameDay(new Date(e.startTime), day))
+    .map((e) => {
+      const [a, b] = e.match.teams;
+      const t = (x) => ({ short: x.name, abbr: x.code, name: x.name, score: e.state === "unstarted" ? "" : String(x.result?.gameWins ?? 0), win: x.result?.outcome === "win", rank: 0 });
+      const state = e.state === "inProgress" ? "in" : e.state === "completed" ? "post" : "pre";
+      const tv = streams[e.match.id] || [{ n: "lolesports.com", url: `https://lolesports.com/live/${e.league.slug}`, mk: "" }];
+      return {
+        id: e.match.id, when: e.startTime, state, group: e.league.name,
+        detail: state === "in" ? "Live" : state === "post" ? "Final" : "",
+        bo: e.match.strategy?.count ? "best of " + e.match.strategy.count : "",
+        away: t(a), home: t(b), tv, vs: true,
+        // Finished matches have their own page (games, VODs, stats); live ones open the league's live page.
+        link: state === "post" ? `https://lolesports.com/en-US/vod/${e.match.id}` : `https://lolesports.com/en-US/live/${e.league.slug}`,
+      };
+    });
+}
+
+// One Worker call covers all three games for the day, so share it.
+function psDay(day) {
+  const key = ymd(day);
+  if (S.ps?.key === key && Date.now() - S.ps.at < 25e3) return S.ps.promise;
+  // Ask from 6 hours early: matches often start well after their scheduled slot, and slate places them by start time.
+  const from = new Date(+day - 6 * 3600e3).toISOString(), to = addDays(day, 1).toISOString();
+  const w = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const promise = Promise.all([
+    getJSON(`${ESPORTS_API}/matches?${w}`),
+    getJSON(`${ESPORTS_API}/links?${w}`).catch(() => ({ links: [] })), // exact match pages are a bonus
+  ]).then(([m, l]) => ({ matches: m.matches || [], links: l.links || [] }));
+  S.ps = { key, at: Date.now(), promise };
+  promise.catch(() => { if (S.ps?.promise === promise) S.ps = null; });
+  return promise;
+}
+
+// Liquipedia (through the Worker) knows each match's HLTV and VLR page and has its own match
+// page. Pair PandaScore's match with Liquipedia's by game, start time and both teams.
+const norm = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "").replace(/^team(?=.)/, "").replace(/(esports|gaming|esport|team)$/, "");
+function sameTeam(t, names) {
+  const a = norm(t.name), b = norm(t.abbr);
+  return names.some((n) => {
+    const x = norm(n);
+    return x && (x === a || x === b || (x.length > 3 && a.length > 3 && (x.includes(a) || a.includes(x))));
+  });
+}
+function exactLink(m, links) {
+  const t = +new Date(m.when);
+  const hit = links.find((l) => l.game === m.game && l.teams.length === 2 && Math.abs(+new Date(l.when) - t) < 4 * 3600e3
+    && ((sameTeam(m.away, l.teams[0]) && sameTeam(m.home, l.teams[1])) || (sameTeam(m.away, l.teams[1]) && sameTeam(m.home, l.teams[0]))));
+  if (!hit) return "";
+  return (m.game === "Counter-Strike 2" && hit.hltv) || (m.game === "Valorant" && hit.vlr) || hit.page;
+}
+
+// Without a Liquipedia match: HLTV, VLR and DLTV have no public API, so we can't know their match IDs. The closest
+// link we can build: HLTV and VLR team search (the team page lists this match at the top),
+// and DLTV's match list.
+function matchPage(m) {
+  const team = [m.away, m.home].map((t) => t.name).find((n) => n && n !== "TBD");
+  const q = encodeURIComponent(team || "");
+  if (m.game === "Counter-Strike 2") return team ? `https://www.hltv.org/search?query=${q}` : "https://www.hltv.org/matches";
+  if (m.game === "Valorant") return team ? `https://www.vlr.gg/search/?q=${q}&type=teams` : "https://www.vlr.gg/matches";
+  if (m.game === "Dota 2") return "https://dltv.org/matches";
+  return m.streams[0]?.url || "";
+}
+
+async function loadPs(lg, day) {
+  const { matches = [], links = [] } = await psDay(day);
+  return matches
+    .filter((m) => m.game === lg.ps && (!m.tier || TIERS.has(m.tier)) && sameDay(new Date(m.when), day))
+    .map((m) => ({
+      id: m.id, when: m.when, state: m.state, group: m.event || m.stage,
+      detail: m.postponed ? "Postponed" : m.state === "in" ? "Live" : m.state === "post" ? "Final" : "",
+      bo: m.bo ? "best of " + m.bo : "",
+      away: { short: m.away.name, abbr: m.away.abbr, name: m.away.name, score: m.away.score, win: m.away.win, rank: 0 },
+      home: { short: m.home.name, abbr: m.home.abbr, name: m.home.name, score: m.home.score, win: m.home.win, rank: 0 },
+      tv: m.streams.map((x) => ({ n: x.n, url: x.url, mk: "" })),
+      vs: true, link: exactLink(m, links) || matchPage(m),
+    }));
+}
+
+function cacheKey(id, day) { return CACHE + ":" + id + ":" + ymd(day); }
+
+async function loadAll({ quiet } = {}) {
+  const day = S.day;
+  const on = LEAGUES.filter((l) => !S.off.has(l.id));
+  if (!quiet) {
+    S.data = {};
+    for (const l of on) { const c = store.get(cacheKey(l.id, day)); if (c) S.data[l.id] = c; }
+    render();
+  }
+  await Promise.all(on.map(async (l) => {
+    try {
+      const games = l.ps ? await loadPs(l, day) : l.esports ? await loadLol(day) : await loadEspn(l, day);
+      if (+day !== +S.day) return; // the reader moved on
+      S.data[l.id] = games;
+      store.set(cacheKey(l.id, day), games);
+    } catch (e) {
+      if (!S.data[l.id]) S.data[l.id] = { error: true };
+    }
+    render();
+  }));
+  $("#stamp").textContent = "Scores updated at " + apTime(new Date()) + ". They refresh on their own.";
+  pruneCache();
+  schedule();
+}
+
+function pruneCache() {
+  const keep = new Set([-1, 0, 1].map((n) => ymd(addDays(S.day, n))).concat(ymd(new Date())));
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    const m = k && k.match(/^slate:(\w+):\w+:(\d{8})$/);
+    if (m && (m[1] !== CACHE || !keep.has(m[2]))) localStorage.removeItem(k);
+  }
+}
+
+// Every 30 s while something is live, every 5 min otherwise. Never in a background tab.
+function schedule() {
+  clearTimeout(S.timer);
+  const live = Object.values(S.data).some((g) => Array.isArray(g) && g.some((x) => x.state === "in"));
+  S.timer = setTimeout(() => { if (!document.hidden) loadAll({ quiet: true }); else schedule(); }, live ? 30e3 : 300e3);
+}
+
+// ---- rendering ------------------------------------------------------------
+
+function timeCell(g) {
+  if (g.state === "pre") return g.detail === "Postponed" ? g.detail : apTime(new Date(g.when));
+  if (g.state === "post") return g.detail.replace(/^Final\/?/, "Final ").trim() || "Final";
+  return g.detail || "Live";
+}
+
+function teamHTML(t, g) {
+  const cls = g.state === "post" ? (t.win ? "win" : "lose") : "";
+  const rank = t.rank ? `<span class="rk">${t.rank}</span>&#8239;` : "";
+  const score = t.score !== "" && g.state !== "pre" ? " " + esc(t.score) : "";
+  return `<span class="${cls}" title="${esc(t.name)}">${rank}${esc(t.short)}${score}</span>`;
+}
+
+// Newspapers list a final winner-first: "Buffalo 4, Ottawa 3". Before and during, "Away at Home".
+function matchupHTML(g) {
+  const sep = g.vs ? " vs. " : " at ";
+  if (g.state === "post" && (g.home.win || g.away.win)) {
+    const [w, l] = g.home.win ? [g.home, g.away] : [g.away, g.home];
+    return `${teamHTML(w, g)}, ${teamHTML(l, g)}`;
+  }
+  return teamHTML(g.away, g) + (g.state === "in" ? ", " : sep) + teamHTML(g.home, g);
+}
+
+function chHTML(g) {
+  if (!g.tv.length) return g.vs ? `<i>no stream listed</i>` : `<i>not on TV</i>`;
+  return g.tv.map((p) => {
+    const name = p.url ? `<a href="${esc(p.url)}" rel="noopener" target="_blank">${esc(p.n)}</a>` : esc(p.n);
+    const mk = p.mk && p.mk !== "national" ? ` <i>${esc(p.mk)}</i>` : "";
+    return `<span class="${S.mine.has(p.n) ? "hl" : ""}"><b>${name}</b>${mk}</span>`;
+  }).join(", ");
+}
+
+function matches(g, sectionName) {
+  if (S.onlyMine && !g.tv.some((p) => S.mine.has(p.n))) return false;
+  if (!S.q) return true;
+  const hay = [sectionName, g.group, g.away.short, g.away.abbr, g.away.name, g.home.short, g.home.abbr, g.home.name, ...g.tv.map((p) => p.n)].join(" ").toLowerCase();
+  return S.q.split(/\s+/).every((w) => hay.includes(w));
+}
+
+const CAP = 6; // games shown per section before "show more"
+const RANK = { in: 0, pre: 1, post: 2 };
+function linesHTML(games, sectionName, key = sectionName) {
+  const list = games.filter((g) => matches(g, sectionName))
+    .sort((a, b) => (RANK[a.state] ?? 1) - (RANK[b.state] ?? 1) || a.when.localeCompare(b.when));
+  const capped = !S.q && !S.onlyMine && !S.expanded.has(key) && list.length > CAP + 1;
+  const html = (capped ? list.slice(0, CAP) : list).map((g) => {
+      const ext = g.link && !g.link.startsWith("#") ? ` rel="noopener" target="_blank"` : "";
+      const who = g.link ? `<a class="gl" href="${esc(g.link)}"${ext}>${matchupHTML(g)}</a>` : matchupHTML(g);
+      const bo = g.bo ? ` <span class="bo">(${g.bo})</span>` : "";
+      return `<div class="ln ${g.state === "in" ? "live" : g.state}">`
+        + `<span class="t">${esc(timeCell(g))}</span>`
+        + `<span class="m"><span class="who">${who}${bo}</span><span class="lead"></span><span class="ch">${chHTML(g)}</span></span>`
+        + `</div>`;
+    }).join("");
+  return html && html + (capped ? `<button class="more" data-more="${esc(key)}">Show ${list.length - CAP} more</button>` : "");
+}
+
+function section(title, games, body) {
+  const live = games ? games.filter((g) => g.state === "in").length : 0;
+  return `<section><h2><span>${esc(title)}</span>${live ? `<small>${live} on now</small>` : ""}</h2>${body}</section>`;
+}
+
+function render() {
+  if (R.g) return; // a game page is showing
+  const today = startOfDay(new Date());
+  const d = S.day;
+  // Same length of text every day, so nothing in the bar moves; "Today" is underlined instead.
+  $("#dateline").textContent = `${DAYS[d.getDay()]}, ${apDate(d)}, ${d.getFullYear()}`;
+  $("#prev").textContent = "‹ " + AP_DAY[addDays(d, -1).getDay()];
+  $("#next").textContent = AP_DAY[addDays(d, 1).getDay()] + " ›";
+  $("#today").className = sameDay(d, today) ? "on" : "";
+  renderProviders();
+  syncOpts();
+
+  const out = { sports: "", esports: "" };
+  let shown = 0, loading = false;
+  for (const l of LEAGUES) {
+    if (S.off.has(l.id)) continue;
+    const data = S.data[l.id], k = l.esports ? "esports" : "sports";
+    if (data === undefined) { out[k] += section(l.name, null, `<p class="none">Loading...</p>`); loading = true; continue; }
+    if (data.error) { out[k] += section(l.name, null, `<p class="none">Couldn't reach the feed. Press r to try again.</p>`); continue; }
+    if (!data.length) {
+      if (l.id === "lol" && S.lolNext && !S.q && !S.onlyMine) {
+        const n = new Date(S.lolNext.when);
+        out[k] += section(l.name, null, `<p class="none">No matches. Next up: ${esc(S.lolNext.league)}, ${AP_DAY[n.getDay()]} ${apDate(n)}.</p>`);
+      }
+      continue;
+    }
+    if (l.esports) {
+      const byGroup = {};
+      for (const g of data) (byGroup[g.group] ||= []).push(g);
+      for (const [grp, gs] of Object.entries(byGroup)) {
+        const body = linesHTML(gs, l.name, `${l.name}: ${grp}`);
+        if (body) { out[k] += section(`${l.name}: ${grp}`, gs, body); shown++; }
+      }
+    } else {
+      const body = linesHTML(data, l.name);
+      if (body) { out[k] += section(l.name, data, body); shown++; }
+    }
+  }
+  let html = out.sports;
+  if (out.esports) html += `<h3 class="kicker">Esports</h3>` + out.esports;
+  if (!shown && !loading) {
+    html += `<p class="empty">${S.q || S.onlyMine ? "Nothing matches that." : "Nothing on the schedule."} Try another day.</p>`;
+  }
+  $("#out").innerHTML = html;
+}
+
+function renderLeagues() {
+  $("#leagues").innerHTML = LEAGUES.map((l) =>
+    `<button class="lg" data-l="${l.id}" aria-pressed="${!S.off.has(l.id)}">${esc(l.chip)}</button>`).join(`<span class="sep"> / </span>`);
+}
+
+// Channel names come from whatever the day's listings carry, plus anything already saved.
+function renderProviders() {
+  const counts = {};
+  for (const d of Object.values(S.data)) if (Array.isArray(d)) for (const g of d) for (const p of g.tv) counts[p.n] = (counts[p.n] || 0) + 1;
+  for (const n of S.mine) counts[n] ??= 0;
+  delete counts["lolesports.com"];
+  const names = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+  const key = names.join("|") + "/" + [...S.mine].join("|");
+  if (renderProviders.key === key) return;
+  renderProviders.key = key;
+  $("#providers").innerHTML = names.length
+    ? names.map((n) => `<button class="pv" data-p="${esc(n)}" aria-pressed="${S.mine.has(n)}">${esc(n)}</button>`).join(`<span class="sep">, </span>`)
+      + (S.mine.size ? "" : ` <span class="hint">(tap the ones you have)</span>`)
+    : `<span class="hint">no channels listed</span>`;
+}
+
+function syncOpts() {
+  const on = LEAGUES.filter((l) => !S.off.has(l.id)).length;
+  $("#optsum").textContent = `· ${on} of ${LEAGUES.length} sections · ${S.mine.size ? S.mine.size + " channels marked" : "no channels marked"}${S.onlyMine ? " · only mine" : ""}`;
+}
+function setScale(v) {
+  S.scale = v; store.set("scale", v);
+  document.documentElement.style.setProperty("--scale", v);
+  for (const b of document.querySelectorAll(".sz button")) b.setAttribute("aria-pressed", String(+b.dataset.sz === +v));
+}
+function effectiveTheme() {
+  return document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+function syncTheme() {
+  $("#theme").textContent = effectiveTheme() === "dark" ? "Light mode" : "Dark mode";
+}
+function syncOnlyMine() {
+  const b = $("#onlymine");
+  b.setAttribute("aria-pressed", S.onlyMine);
+  b.textContent = (S.onlyMine ? "☒" : "☐") + " only what I get";
+  syncOpts();
+}
+
+// ---- game page ------------------------------------------------------------
+// #/g/<league>/<event> shows one game: line score, who's on the floor, play-by-play,
+// box score and team stats, from ESPN's summary feed. Refreshes every 15 s while live.
+
+const R = { g: null, timer: 0, limit: 15, scoringOnly: false, open: new Set() };
+const SUMMARY = (lg, id) => `https://site.api.espn.com/apis/site/v2/sports/${lg.path}/summary?event=${id}`;
+// Hockey box scores carry 20-odd columns; a paper prints these.
+const KEEP = {
+  hockey: ["G", "A", "+/-", "SOG", "HT", "BS", "PIM", "TOI", "SA", "GA", "SV", "SV%"],
+};
+const SOCCER_COLS = ["G", "A", "SHOT", "SOG", "FC", "YC", "RC", "SV"];
+
+function route() {
+  clearTimeout(R.timer);
+  const m = location.hash.match(/^#\/g\/(\w+)\/(\d+)$/);
+  const lg = m && LEAGUES.find((l) => l.id === m[1] && l.path);
+  if (lg) {
+    if (!R.g || R.g.id !== m[2]) { R.g = { lg, id: m[2], data: null }; R.limit = 15; R.scoringOnly = false; R.open.clear(); window.scrollTo(0, 0); }
+    document.body.classList.add("game");
+    renderGame();
+    loadGame();
+  } else {
+    R.g = null;
+    document.body.classList.remove("game");
+    render();
+  }
+}
+
+async function loadGame() {
+  const g = R.g;
+  if (!g) return;
+  clearTimeout(R.timer);
+  try {
+    const s = await getJSON(SUMMARY(g.lg, g.id));
+    if (R.g !== g) return;
+    g.data = s; g.err = false;
+  } catch {
+    if (R.g !== g) return;
+    g.err = true;
+  }
+  renderGame();
+  const state = g.data?.header?.competitions?.[0]?.status?.type?.state;
+  if (state === "post") return;
+  R.timer = setTimeout(function tick() {
+    if (document.hidden) R.timer = setTimeout(tick, 15e3); else loadGame();
+  }, state === "in" ? 15e3 : 60e3);
+}
+
+const sportOf = (lg) => lg.path.split("/")[0];
+const cap = (s) => String(s || "").replace(/^\w/, (c) => c.toUpperCase());
+
+function tableHTML(head, rows, cls = "") {
+  return `<div class="tw"><table class="bx ${cls}"><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>`
+    + `<tbody>${rows.map((r) => `<tr class="${r.cls || ""}">${r.map((c, i) => `<td>${i === 0 ? c : esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
+function renderGame() {
+  if (!R.g) return;
+  const g = R.g, s = g.data, out = $("#out");
+  $("#dateline").textContent = g.lg.name;
+  if (!s) {
+    out.innerHTML = g.err ? `<p class="empty">Couldn't load this game. Press r to try again.</p>` : `<p class="empty">Loading the box score...</p>`;
+    return;
+  }
+  const comp = s.header.competitions[0];
+  const st = comp.status.type;
+  const side = {};
+  for (const c of comp.competitors) side[c.homeAway] = c;
+  const A = side.away || comp.competitors[0], H = side.home || comp.competitors[1];
+  const loc = (c) => c.team.location || c.team.displayName;
+  const abbr = {};
+  for (const c of [A, H]) abbr[c.team.id] = c.team.abbreviation;
+
+  // headline, set like a paper: final winner first, otherwise away at home
+  let head;
+  if (st.state === "pre") head = `${esc(loc(A))} at ${esc(loc(H))}`;
+  else {
+    const [w, l] = st.state === "post" && H.winner ? [H, A] : [A, H];
+    head = `${esc(loc(w))} ${esc(w.score)}, ${esc(loc(l))} ${esc(l.score)}`;
+  }
+  const rec = (c) => c.record?.[0]?.summary;
+  const tv = (s.broadcasts || []).map((b) => b.media?.shortName || b.station).filter(Boolean);
+  const gi = s.gameInfo || {};
+  const dek = [
+    `<span class="${st.state === "in" ? "livetag" : ""}">${esc(st.state === "pre" ? apTime(new Date(comp.date)) : st.detail)}</span>`,
+    rec(A) && rec(H) ? esc(`${A.team.abbreviation} ${rec(A)}, ${H.team.abbreviation} ${rec(H)}`) : "",
+    gi.venue ? esc(gi.venue.fullName + (gi.venue.address?.city ? ", " + gi.venue.address.city : "")) : "",
+    gi.attendance ? `Att. ${gi.attendance.toLocaleString()}` : "",
+    tv.length ? "TV: " + esc([...new Set(tv)].join(", ")) : "",
+  ].filter(Boolean).join(" · ");
+
+  let h = `<article class="gm"><h2 class="hed">${head}</h2><p class="dek">${dek}</p>`;
+  h += lineScoreHTML(A, H, sportOf(g.lg));
+  const floor = st.state === "in" ? onFloorHTML(g.lg, s, A, H) : "";
+  const plays = playsHTML(g.lg, s, abbr, A, H);
+  const box = boxHTML(g.lg, s);
+  const ts = teamStatsHTML(s, A, H);
+  const scoring = scoringHTML(s, abbr);
+  // While it's on, the action comes first. Afterwards, the box score.
+  h += st.state === "in" ? floor + plays + box + ts : scoring + box + ts + plays;
+  if (st.state === "pre" && !box && !plays) h += `<p class="none">Box score and play-by-play start at tipoff.</p>`;
+  const espn = s.header.links?.find((l) => (l.rel || []).includes("summary"))?.href;
+  if (espn) h += `<p class="src"><a href="${esc(espn)}" rel="noopener" target="_blank">Full gamecast on ESPN</a></p>`;
+  out.innerHTML = h + `</article>`;
+}
+
+function lineScoreHTML(A, H, sport) {
+  const n = Math.max(A.linescores?.length || 0, H.linescores?.length || 0);
+  if (!n) return "";
+  const reg = { basketball: 4, football: 4, hockey: 3, baseball: 9, soccer: 2 }[sport] || n;
+  const label = (i) => i < reg ? String(i + 1) : sport === "baseball" ? String(i + 1) : sport === "soccer" ? "ET" : (i - reg ? `OT${i - reg + 1}` : "OT");
+  const row = (c) => {
+    const r = [`<b>${esc(c.team.abbreviation)}</b>`];
+    for (let i = 0; i < n; i++) r.push(c.linescores?.[i]?.displayValue ?? "");
+    r.push(c.score ?? "");
+    return r;
+  };
+  return `<section class="gs"><h3>Line score</h3>${tableHTML(["", ...Array.from({ length: n }, (_, i) => label(i)), "T"], [row(A), row(H)], "ls")}</section>`;
+}
+
+function athleteIndex(s) {
+  const idx = {};
+  for (const tp of s.boxscore?.players || []) for (const grp of tp.statistics || []) for (const a of grp.athletes || []) {
+    idx[a.athlete.id] = { a, team: tp.team, labels: grp.labels || [] };
+  }
+  for (const r of s.rosters || []) for (const p of r.roster || []) idx[p.athlete.id] = { a: p, team: r.team, labels: [] };
+  return idx;
+}
+
+function onFloorHTML(lg, s, A, H) {
+  const sport = sportOf(lg);
+  const groups = new Map(); // team abbr -> [html]
+  const push = (team, html) => { if (!groups.has(team)) groups.set(team, []); groups.get(team).push(html); };
+  const nm = (a) => esc(a.athlete.shortName || a.athlete.displayName);
+  let title = "On the floor";
+  if (sport === "basketball") {
+    for (const tp of s.boxscore?.players || []) {
+      const grp = tp.statistics?.[0];
+      if (!grp) continue;
+      const pi = grp.labels.indexOf("PTS"), ri = grp.labels.indexOf("REB"), ai = grp.labels.indexOf("AST");
+      for (const a of grp.athletes || []) if (a.active) {
+        push(tp.team.abbreviation, `${nm(a)} <span class="dim">${[pi, ri, ai].map((i, k) => i < 0 ? "" : a.stats[i] + ["p", "r", "a"][k]).join(" ")}</span>`);
+      }
+    }
+  } else if (sport === "hockey") {
+    title = "On the ice";
+    const idx = athleteIndex(s);
+    for (const t of s.onIce || []) for (const e of t.entries || []) {
+      const hit = idx[e.athleteid];
+      if (hit) push(hit.team.abbreviation, `${nm(hit.a)}${hit.a.athlete.position?.abbreviation ? ` <span class="dim">${esc(hit.a.athlete.position.abbreviation)}</span>` : ""}`);
+    }
+  } else if (sport === "soccer") {
+    title = "On the pitch";
+    for (const r of s.rosters || []) for (const p of r.roster || []) {
+      const on = p.starter ? !p.subbedOut : p.subbedIn && !p.subbedOut;
+      if (on) push(r.team.abbreviation + (r.formation ? ` (${r.formation})` : ""), `${esc(p.jersey || "")} ${nm(p)}`);
+    }
+  }
+  if (!groups.size) return "";
+  return `<section class="gs"><h3>${title}</h3>${[...groups].map(([t, ps]) => `<p class="fl"><b>${esc(t)}</b> ${ps.join(", ")}</p>`).join("")}</section>`;
+}
+
+function playsHTML(lg, s, abbr, A, H) {
+  const ctl = (n) => `<p class="ctl"><button data-act="scoring">${R.scoringOnly ? "☒" : "☐"} scoring plays only</button>`
+    + `</p>`;
+  const more = (n) => n > R.limit ? `<p class="ctl"><button data-act="more">Show 25 more</button> &nbsp; <button data-act="all">Show all ${n}</button></p>` : "";
+
+  // football: drives, newest first
+  if (s.drives && (s.drives.previous?.length || s.drives.current)) {
+    const seen = new Set();
+    const ds = [...(s.drives.previous || []), ...(s.drives.current ? [s.drives.current] : [])].filter((d) => !seen.has(d.id) && seen.add(d.id)).reverse();
+    const body = ds.map((d, i) => {
+      const open = R.open.has(d.id) || (i === 0 && !R.open.has("closed:" + d.id)) ? " open" : "";
+      const plays = (d.plays || []).slice().reverse()
+        .filter((p) => !R.scoringOnly || p.scoringPlay)
+        .map((p) => `<div class="pl${p.scoringPlay ? " sc" : ""}"><span class="clk">${esc(p.clock?.displayValue || "")}</span><span class="tx">${esc(p.text)}</span></div>`).join("");
+      return `<details data-id="${esc(d.id)}"${open}><summary><b>${esc(d.team?.abbreviation || "")}</b> ${esc(d.description || "")} <span class="dim">· ${esc(d.displayResult || d.result || "")}</span></summary>${plays}</details>`;
+    }).join("");
+    return `<section class="gs"><h3>Drives</h3>${ctl(0)}${body}</section>`;
+  }
+
+  // everything with a plays list: basketball, hockey, baseball
+  let list = null;
+  if (s.plays?.length) {
+    list = s.plays.map((p) => ({
+      per: p.period?.displayValue || "", clk: p.clock?.displayValue || "", tm: abbr[p.team?.id] || "",
+      text: p.text || p.type?.text || "", sc: !!p.scoringPlay, score: `${p.awayScore ?? ""}-${p.homeScore ?? ""}`,
+    }));
+  } else if (s.commentary?.length) {
+    const key = new Set((s.keyEvents || []).filter((k) => k.scoringPlay).map((k) => k.clock?.displayValue));
+    list = s.commentary.map((c) => ({ per: "", clk: c.time?.displayValue || "", tm: "", text: c.text || "", sc: /^Goal!/i.test(c.text || "") || (c.time && key.has(c.time.displayValue) && /goal/i.test(c.text || "")), score: "" }));
+  }
+  if (!list) return "";
+  list = list.filter((p) => p.text).reverse();
+  const total = list.length;
+  if (R.scoringOnly) list = list.filter((p) => p.sc);
+  const shownOf = list.length;
+  list = list.slice(0, R.limit);
+  let per = null, body = "";
+  for (const p of list) {
+    if (p.per && p.per !== per) { per = p.per; body += `<h4>${esc(per)}</h4>`; }
+    body += `<div class="pl${p.sc ? " sc" : ""}"><span class="clk">${esc(p.clk)}</span><span class="tm">${esc(p.tm)}</span><span class="tx">${esc(p.text)}</span><span class="scr">${p.sc && p.score !== "-" ? esc(p.score) : ""}</span></div>`;
+  }
+  return `<section class="gs"><h3>Play-by-play</h3>${ctl(total)}${body || `<p class="none">Nothing yet.</p>`}${more(shownOf)}</section>`;
+}
+
+function scoringHTML(s, abbr) {
+  if (!s.scoringPlays?.length) return "";
+  let per = null, body = "";
+  for (const p of s.scoringPlays) {
+    const pd = p.period?.number ? `Quarter ${p.period.number}` : "";
+    if (pd !== per) { per = pd; body += `<h4>${esc(pd)}</h4>`; }
+    body += `<div class="pl sc"><span class="clk">${esc(p.clock?.displayValue || "")}</span><span class="tm">${esc(p.team?.abbreviation || abbr[p.team?.id] || "")}</span><span class="tx">${esc(p.text)}</span><span class="scr">${esc(`${p.awayScore}-${p.homeScore}`)}</span></div>`;
+  }
+  return `<section class="gs"><h3>Scoring</h3>${body}</section>`;
+}
+
+function boxHTML(lg, s) {
+  const sport = sportOf(lg);
+  if (sport === "soccer") return soccerBoxHTML(s);
+  const P = s.boxscore?.players || [];
+  if (!P.length) return "";
+  const keep = KEEP[sport];
+  let h = "";
+  for (const tp of P) {
+    const did = "box-" + tp.team.id;
+    h += `<details data-id="${did}"${R.open.has(did) ? " open" : ""}><summary class="tmh">${esc(tp.team.displayName)}</summary>`;
+    for (const grp of tp.statistics || []) {
+      const ath = grp.athletes || [];
+      if (!ath.length) continue;
+      let cols = (grp.labels || []).map((l, i) => [l, i]);
+      if (keep) { const k = cols.filter(([l]) => keep.includes(l)); if (k.length >= 3) cols = k; }
+      const played = ath.filter((a) => !a.didNotPlay && a.stats?.length);
+      const dnp = ath.filter((a) => a.didNotPlay || !a.stats?.length);
+      let benchStarted = false;
+      const rows = played.map((a) => {
+        const r = [`${esc(a.athlete.shortName || a.athlete.displayName)}${a.athlete.position?.abbreviation ? ` <span class="pos">${esc(a.athlete.position.abbreviation)}</span>` : ""}`,
+          ...cols.map(([, i]) => a.stats[i] ?? "")];
+        if (a.starter === false && !benchStarted && played.some((x) => x.starter)) { r.cls = "bench"; benchStarted = true; }
+        return r;
+      });
+      if (grp.totals?.some((x) => x !== "")) { const t = ["Totals", ...cols.map(([, i]) => grp.totals[i] ?? "")]; t.cls = "tot"; rows.push(t); }
+      const title = grp.text || (grp.name ? cap(grp.name.replace(/([A-Z])/g, " $1").toLowerCase()) : "");
+      h += (title && (tp.statistics.length > 1) ? `<h5>${esc(title)}</h5>` : "") + tableHTML(["", ...cols.map(([l]) => l)], rows);
+      if (dnp.length) h += `<p class="dnp">Did not play: ${dnp.map((a) => esc(a.athlete.shortName || a.athlete.displayName) + (a.reason ? ` (${esc(a.reason.toLowerCase())})` : "")).join(", ")}.</p>`;
+    }
+    h += `</details>`;
+  }
+  return `<section class="gs"><h3>Box score</h3>${h}</section>`;
+}
+
+function soccerBoxHTML(s) {
+  if (!s.rosters?.length) return "";
+  let h = "";
+  for (const r of s.rosters) {
+    const roster = r.roster || [];
+    const used = roster.filter((p) => p.starter || p.subbedIn);
+    if (!used.length) continue;
+    const val = (p, ab) => p.stats?.find((x) => x.abbreviation === ab)?.displayValue ?? "";
+    const cols = SOCCER_COLS.filter((ab) => used.some((p) => p.stats?.some((x) => x.abbreviation === ab)));
+    const rows = used.map((p) => {
+      const mark = p.subbedIn ? " <span class=\"pos\">in</span>" : p.subbedOut ? " <span class=\"pos\">off</span>" : "";
+      return [`${esc(p.jersey || "")} ${esc(p.athlete.displayName)} <span class="pos">${esc(p.position?.abbreviation || "")}</span>${mark}`, ...cols.map((ab) => val(p, ab))];
+    });
+    const bench = roster.filter((p) => !p.starter && !p.subbedIn);
+    const did = "box-" + r.team.id;
+    h += `<details data-id="${did}"${R.open.has(did) ? " open" : ""}><summary class="tmh">${esc(r.team.displayName)}${r.formation ? ` <span class="dim">${esc(r.formation)}</span>` : ""}</summary>` + tableHTML(["", ...cols], rows);
+    if (bench.length) h += `<p class="dnp">Unused: ${bench.map((p) => esc(p.athlete.displayName)).join(", ")}.</p>`;
+    h += `</details>`;
+  }
+  return h ? `<section class="gs"><h3>Lineups</h3>${h}</section>` : "";
+}
+
+function teamStatsHTML(s, A, H) {
+  const T = s.boxscore?.teams || [];
+  const a = T.find((t) => t.team.id === A.team.id), hm = T.find((t) => t.team.id === H.team.id);
+  if (!a?.statistics?.length || !hm?.statistics?.length) return "";
+  const hv = Object.fromEntries(hm.statistics.map((x) => [x.name || x.label, x.displayValue]));
+  const rows = a.statistics.filter((x) => x.label).map((x) => [esc(x.label), x.displayValue ?? "", hv[x.name || x.label] ?? ""]);
+  const head = ["", A.team.abbreviation, H.team.abbreviation];
+  const rest = rows.length > 8 ? `<details data-id="ts"${R.open.has("ts") ? " open" : ""}><summary>All ${rows.length} team stats</summary>${tableHTML(head, rows.slice(8), "tsx")}</details>` : "";
+  return `<section class="gs"><h3>Team stats</h3>${tableHTML(head, rows.slice(0, 8), "tsx")}${rest}</section>`;
+}
+
+$("#out").addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (!act || !R.g) return;
+  if (act === "scoring") R.scoringOnly = !R.scoringOnly;
+  if (act === "more") R.limit += 25;
+  if (act === "all") R.limit = Infinity;
+  renderGame();
+});
+$("#out").addEventListener("toggle", (e) => {
+  const id = e.target.dataset?.id;
+  if (!id || !R.g) return;
+  if (e.target.open) { R.open.add(id); R.open.delete("closed:" + id); } else { R.open.delete(id); R.open.add("closed:" + id); }
+}, true);
+$("#back").onclick = () => { location.hash = ""; };
+window.addEventListener("hashchange", route);
+
+// ---- events ---------------------------------------------------------------
+
+function go(n) {
+  S.day = n === 0 ? startOfDay(new Date()) : addDays(S.day, n);
+  S.expanded.clear();
+  loadAll();
+}
+function toggleOnlyMine() { S.onlyMine = !S.onlyMine; store.set("onlyMine", S.onlyMine); syncOnlyMine(); render(); }
+
+$("#prev").onclick = () => go(-1);
+$("#next").onclick = () => go(1);
+$("#today").onclick = () => go(0);
+$("#onlymine").onclick = toggleOnlyMine;
+$("#leagues").onclick = (e) => {
+  const id = e.target.dataset?.l; if (!id) return;
+  S.off.has(id) ? S.off.delete(id) : S.off.add(id);
+  store.set("off", [...S.off]);
+  renderLeagues(); loadAll();
+};
+$("#providers").onclick = (e) => {
+  const n = e.target.dataset?.p; if (n == null) return;
+  S.mine.has(n) ? S.mine.delete(n) : S.mine.add(n);
+  store.set("mine", [...S.mine]);
+  render();
+};
+$("#q").oninput = (e) => { S.q = e.target.value.trim().toLowerCase(); render(); };
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches("input")) { if (e.key === "Escape") { e.target.value = ""; S.q = ""; e.target.blur(); render(); } return; }
+  const k = e.key;
+  if (R.g) {
+    if (k === "Escape" || k === "Backspace") location.hash = "";
+    else if (k === "r") loadGame();
+    return;
+  }
+  if (k === "h" || k === "ArrowLeft") go(-1);
+  else if (k === "l" || k === "ArrowRight") go(1);
+  else if (k === "t") go(0);
+  else if (k === "r") loadAll({ quiet: true });
+  else if (k === "m") toggleOnlyMine();
+  else if (k === "/") { e.preventDefault(); $("#opts").open = true; $("#q").focus(); }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadAll({ quiet: true }); if (R.g) loadGame(); } });
+
+// ---- go -------------------------------------------------------------------
+
+setScale(S.scale);
+{ const t = store.get("theme", ""); if (t) document.documentElement.dataset.theme = t; syncTheme(); }
+$("#theme").onclick = () => {
+  const t = effectiveTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t; store.set("theme", t); syncTheme();
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTheme);
+$("#home").onclick = (e) => {
+  e.preventDefault();
+  $("#q").value = ""; S.q = "";
+  if (location.hash) history.pushState(null, "", location.pathname + location.search);
+  R.g = null; document.body.classList.remove("game"); clearTimeout(R.timer);
+  go(0); window.scrollTo(0, 0);
+};
+$("#opts").open = store.get("optsOpen", false);
+$("#opts").addEventListener("toggle", () => store.set("optsOpen", $("#opts").open));
+document.querySelector(".sz").onclick = (e) => { const v = e.target.closest("[data-sz]")?.dataset.sz; if (v) setScale(+v); };
+$("#out").addEventListener("click", (e) => {
+  const key = e.target.closest("[data-more]")?.dataset.more;
+  if (key == null || R.g) return;
+  S.expanded.add(key); render();
+});
+syncOnlyMine();
+renderLeagues();
+loadAll();
+route();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# Cloudflare Worker that hands slate the day's CS2, Valorant and Dota 2 matches.
+# It holds the PandaScore key (a secret, never in this repo) and caches answers
+# so the free plan's 1,000 requests an hour go a long way.
+name = "slate-esports"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Sites allowed to call this Worker from a browser. Comma-separated.
+ALLOWED_ORIGINS = "https://dhkrock.github.io,http://localhost:8080"

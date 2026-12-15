@@ -1,0 +1,137 @@
+import { chromium } from "playwright";
+import fs from "fs";
+const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8")
+  .replace(/const ESPORTS_API = "[^"]*";/, 'const ESPORTS_API = "https://esports.test";');
+const noon = new Date(); noon.setHours(12, 0, 0, 0);
+const now = +noon; // fixtures sit around local noon so day boundaries never split them
+const iso = (m) => new Date(now + m * 60e3).toISOString();
+const team = (h, a, s, w) => ({ homeAway: h, score: s, winner: w, curatedRank: { current: 99 }, team: { abbreviation: a, location: a + "ville", shortDisplayName: a + "s", displayName: a + "ville " + a + "s" } });
+const ev = (id, mins, state, detail, away, home, gb) => ({ id, date: iso(mins), status: { type: { state, shortDetail: detail } },
+  links: [{ rel: ["summary"], href: "https://www.espn.com/x/" + id }],
+  competitions: [{ competitors: [team("home", ...home), team("away", ...away)], geoBroadcasts: gb.map(([t, n]) => ({ market: { type: t }, media: { shortName: n } })) }] });
+const espn = {
+  nfl: { events: [ev("1", 60, "pre", "", ["PIT", "0"], ["JAX", "0"], [["National", "ESPN"]]), ev("2", -120, "post", "Final", ["KC", "17", false], ["CIN", "24", true], [["National", "Fox"]])] },
+  nba: { events: [ev("3", -30, "in", "Q2 4:12", ["MIL", "40"], ["DAL", "38"], [["Home", "KFAA-TV"], ["Away", "Bucks App"]]), ev("4", 30, "pre", "", ["PHI", "0"], ["ORL", "0"], [["National", "NBCSN"]])] },
+  nhl: { events: [ev("5", 90, "pre", "", ["EDM", "0"], ["MTL", "0"], [["National", "ESPN+"]])] },
+};
+const lolSched = { data: { schedule: { events: [
+  { startTime: iso(-20), state: "inProgress", type: "match", league: { name: "LCK", slug: "lck" }, match: { id: "m1", teams: [{ code: "T1", name: "T1", result: { gameWins: 1 } }, { code: "GEN", name: "Gen.G", result: { gameWins: 0 } }], strategy: { count: 3 } } },
+  { startTime: iso(60 * 24 * 3), state: "unstarted", type: "match", league: { name: "LEC", slug: "lec" }, match: { id: "m2", teams: [{ code: "G2", name: "G2" }, { code: "FNC", name: "Fnatic" }], strategy: { count: 3 } } },
+] } } };
+const lolLive = { data: { schedule: { events: [{ id: "e1", match: { id: "m1" }, streams: [{ provider: "twitch", parameter: "lck", locale: "en-US" }, { provider: "youtube", parameter: "abc", locale: "en-US" }, { provider: "twitch", parameter: "lck_ko", locale: "ko-KR" }] }] } } };
+
+const summary = {
+  header: { links: [{ rel: ["summary"], href: "https://www.espn.com/nba/game/_/gameId/3" }], competitions: [{ date: iso(-30), status: { type: { state: "in", detail: "4:12 - 2nd Quarter", shortDetail: "Q2 4:12" } },
+    competitors: [
+      { homeAway: "home", team: { id: "6", abbreviation: "DAL", location: "Dallas", displayName: "Dallas Mavericks" }, score: "38", linescores: [{ displayValue: "20" }, { displayValue: "18" }], record: [{ summary: "10-14" }] },
+      { homeAway: "away", team: { id: "15", abbreviation: "MIL", location: "Milwaukee", displayName: "Milwaukee Bucks" }, score: "40", linescores: [{ displayValue: "22" }, { displayValue: "18" }], record: [{ summary: "12-12" }] },
+    ] }] },
+  gameInfo: { venue: { fullName: "American Airlines Center", address: { city: "Dallas" } }, attendance: 19200 },
+  broadcasts: [{ media: { shortName: "KFAA-TV" } }],
+  boxscore: {
+    teams: [
+      { team: { id: "15" }, statistics: [{ name: "fg", label: "FG", displayValue: "16-30" }, { name: "reb", label: "Rebounds", displayValue: "14" }] },
+      { team: { id: "6" }, statistics: [{ name: "fg", label: "FG", displayValue: "15-33" }, { name: "reb", label: "Rebounds", displayValue: "17" }] },
+    ],
+    players: [15, 6].map((tid) => ({ team: { id: String(tid), abbreviation: tid === 15 ? "MIL" : "DAL", displayName: tid === 15 ? "Milwaukee Bucks" : "Dallas Mavericks" },
+      statistics: [{ labels: ["MIN", "PTS", "REB", "AST"], totals: ["", "40", "14", "9"], athletes: [
+        { active: true, starter: true, athlete: { id: tid + "1", shortName: "G. Starter" + tid, position: { abbreviation: "F" } }, stats: ["18", "14", "5", "2"] },
+        { active: false, starter: false, athlete: { id: tid + "2", shortName: "B. Bench" + tid, position: { abbreviation: "G" } }, stats: ["6", "2", "1", "0"] },
+        { active: false, starter: false, didNotPlay: true, reason: "COACH'S DECISION", athlete: { id: tid + "3", shortName: "D. Sitter" + tid }, stats: [] },
+      ] }] })),
+  },
+  plays: Array.from({ length: 60 }, (_, i) => ({ period: { displayValue: i < 30 ? "1st Quarter" : "2nd Quarter" }, clock: { displayValue: "5:" + String(i).padStart(2, "0") },
+    team: { id: i % 2 ? "15" : "6" }, text: (i % 5 ? "Someone misses a jumper " : "Someone makes a layup ") + i, scoringPlay: i % 5 === 0, awayScore: i, homeScore: i })),
+};
+const b = await chromium.launch({ executablePath: process.env.CHROME || undefined });
+const p = await b.newPage({ viewport: { width: 900, height: 900 } });
+await p.clock.install({ time: now }); await p.clock.resume();
+const errs = []; p.on("pageerror", (e) => errs.push(e.message)); p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
+await p.route("**/*", (r) => {
+  const u = r.request().url();
+  if (u.startsWith("https://slate.test/")) return r.fulfill({ contentType: "text/html", body: html });
+  const json = (o) => r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
+  if (u.startsWith("https://esports.test/links")) return json({ links: [
+    { game: "Counter-Strike 2", when: iso(-35), teams: [["Team Vitality", "VIT"], ["Team Spirit", "Spirit"]], hltv: "https://www.hltv.org/matches/2399999/vitality-vs-spirit", vlr: "", page: "https://liquipedia.net/counterstrike/Match:ID_x" },
+  ] });
+  if (u.startsWith("https://esports.test/matches")) return json({ matches: [
+    { id: 1, game: "Counter-Strike 2", when: iso(-30), state: "in", bo: 3, event: "BLAST World Final 2026", tier: "s",
+      away: { name: "Vitality", abbr: "VIT", score: "1", win: false }, home: { name: "Team Spirit", abbr: "SPI", score: "0", win: false },
+      streams: [{ n: "Twitch", url: "https://twitch.tv/blastpremier" }, { n: "Kick", url: "https://kick.com/blast" }] },
+    { id: 2, game: "Valorant", when: iso(120), state: "pre", bo: 3, event: "VCT Americas", tier: "a",
+      away: { name: "Sentinels", abbr: "SEN", score: "", win: false }, home: { name: "TBD", abbr: "TBD", score: "", win: false }, streams: [] },
+    { id: 3, game: "Dota 2", when: iso(60), state: "pre", bo: 2, event: "Amateur Cup", tier: "d",
+      away: { name: "Nobody", abbr: "NB", score: "", win: false }, home: { name: "Else", abbr: "EL", score: "", win: false }, streams: [] },
+  ] });
+  if (u.includes("/summary?event=")) return json(summary);
+  if (u.includes("getSchedule")) return json(lolSched);
+  if (u.includes("getLive")) return json(lolLive);
+  for (const k of Object.keys(espn)) if (u.includes("/" + k + "/scoreboard")) return json(espn[k]);
+  if (u.includes("scoreboard")) return json({ events: [] });
+  return r.abort();
+});
+await p.goto("https://slate.test/");
+await p.waitForTimeout(800);
+await p.screenshot({ path: "test/a.png", fullPage: true });
+console.log((await p.innerText("main")).slice(0, 1500));
+// pick providers + only mine
+await p.click("#opts summary"); await p.click('[data-p="ESPN+"]'); await p.click('[data-p="Twitch"]'); await p.keyboard.press("m");
+await p.waitForTimeout(200);
+console.log("--- only mine ---\n" + await p.innerText("main"));
+await p.keyboard.press("m");
+await p.keyboard.press("/"); await p.keyboard.type("dal");
+console.log("--- find dal ---\n" + await p.innerText("main"));
+await p.keyboard.press("Escape"); await p.keyboard.press("l"); await p.waitForTimeout(400);
+console.log("--- next day ---\n" + await p.innerText("main"));
+await p.keyboard.press("t"); await p.waitForTimeout(400);
+await p.setViewportSize({ width: 360, height: 780 });
+if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push("listing scrolls sideways at 360px");
+const esLink = await p.locator('.ln a.gl', { hasText: "Vitality" }).getAttribute("href");
+if (esLink !== "https://www.hltv.org/matches/2399999/vitality-vs-spirit") errs.push("CS2 link " + esLink);
+const valLink = await p.locator('.ln a.gl', { hasText: "Sentinels" }).getAttribute("href");
+if (!valLink.startsWith("https://www.vlr.gg/search/")) errs.push("Valorant fallback link " + valLink);
+await p.screenshot({ path: "test/m.png", fullPage: true });
+await p.emulateMedia({ colorScheme: "dark" }); await p.setViewportSize({ width: 900, height: 900 });
+await p.screenshot({ path: "test/d.png", fullPage: true });
+// the day buttons must not move when the date changes
+const navBox = async () => { const b = await p.locator(".folio").boundingBox(); const t = await p.locator("#today").boundingBox(); const th = await p.locator("#theme").boundingBox(); return [t.x, t.y, b.height, th.x].map(Math.round).join(","); };
+for (const w of [700, 900, 1000, 1070, 1100, 1300]) {
+  await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(50);
+  const seen = new Set([await navBox()]);
+  for (const k of ["l", "l", "h", "h", "h", "t"]) { await p.keyboard.press(k); await p.waitForTimeout(120); seen.add(await navBox()); }
+  if (seen.size > 1) errs.push(`top bar moved at ${w}px: ${[...seen].join(" | ")}`);
+}
+await p.setViewportSize({ width: 1100, height: 900 });
+await p.screenshot({ path: "test/folio.png", clip: { x: 0, y: 0, width: 1100, height: 180 } });
+// game page
+await p.setViewportSize({ width: 900, height: 900 }); await p.emulateMedia({ colorScheme: "light" });
+await p.click('a.gl[href*="/nba/3"]'); await p.waitForTimeout(500);
+for (const d of await p.locator("details summary.tmh").all()) await d.click();
+const gtext = await p.innerText("main");
+console.log("--- game ---\n" + gtext.slice(0, 900));
+for (const want of ["Milwaukee 40, Dallas 38", "On the floor", "G. Starter15", "Play-by-play", "show all 60", "Box score", "Did not play", "Team stats", "Line score"]) if (!gtext.toLowerCase().includes(want.toLowerCase())) errs.push("game page missing: " + want);
+await p.screenshot({ path: "test/g.png", fullPage: true });
+await p.click('[data-act="scoring"]'); await p.waitForTimeout(100);
+if ((await p.locator(".pl").count()) !== 12) errs.push("scoring filter count " + await p.locator(".pl").count());
+await p.click('[data-act="scoring"]'); await p.click('[data-act="more"]'); await p.waitForTimeout(100);
+if ((await p.locator(".pl").count()) !== 40) errs.push("show more count " + await p.locator(".pl").count());
+await p.setViewportSize({ width: 360, height: 780 });
+for (const d of await p.locator("details summary.tmh").all()) await d.click();
+await p.waitForTimeout(100);
+await p.screenshot({ path: "test/gm.png", fullPage: true });
+if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errs.push("game page scrolls sideways at 360px");
+await p.setViewportSize({ width: 900, height: 900 });
+await p.click('.sz [data-sz="1.32"]'); await p.waitForTimeout(100);
+await p.screenshot({ path: "test/g2.png" });
+await p.click("#home"); await p.waitForTimeout(300);
+if (!(await p.innerText("main")).toLowerCase().includes("pro football")) errs.push("home link didn't return to listings");
+const before = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+await p.click("#theme"); await p.waitForTimeout(100);
+const after = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+if (before === after) errs.push("theme switch did nothing");
+await p.screenshot({ path: "test/big.png", fullPage: true });
+await p.click("#theme");
+await p.click('.sz [data-sz="1"]');
+if (!(await p.innerText("main")).includes("PRO FOOTBALL")) errs.push("back to listings failed");
+console.log("errors:", errs);
+await b.close();
