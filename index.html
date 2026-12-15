@@ -84,6 +84,7 @@
   #theme { text-transform: uppercase; letter-spacing: .08em; padding: 6px 2px; }
   .sz { display: inline-flex; gap: 8px; align-items: baseline; }
   .sz button { padding: 2px 4px; text-transform: none; letter-spacing: 0; line-height: 1; }
+  @media (pointer: coarse) { .sz button, #theme { min-height: 2.75rem; min-width: 2.75rem; } }
   .sz button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
   .opts .k { flex: none; width: 5.2em; font-weight: 700; }
   .opts .k + span { flex: 1; min-width: 0; }
@@ -106,7 +107,7 @@
     font: 700 0.9375rem/1.6 var(--agate); text-transform: uppercase; letter-spacing: .1em;
     display: flex; justify-content: space-between;
   }
-  section h2 small { font-weight: 400; color: var(--spot); letter-spacing: .06em; white-space: nowrap; padding-left: 10px; }
+  section h2 small { font-size: max(.8em, .8125rem); font-weight: 400; color: var(--spot); letter-spacing: .06em; white-space: nowrap; padding-left: 10px; }
   .kicker { break-inside: avoid; column-span: all; font: italic 700 1.6rem/1.1 var(--serif); margin: 18px 0 0; padding-bottom: 2px; border-bottom: 1px solid var(--ink); }
 
   .ln { display: grid; grid-template-columns: 5.6em 1fr; gap: 0 10px; padding: 7px 0; border-bottom: 1px solid color-mix(in srgb, var(--hair) 40%, transparent); }
@@ -510,7 +511,7 @@ async function loadAll({ quiet } = {}) {
     }
     render();
   }));
-  $("#stamp").textContent = "Scores updated at " + apTime(new Date()) + ". They refresh on their own.";
+  $("#stamp").textContent = "Scores updated at " + apTime(new Date()).replace(/\.$/, "") + ". They refresh on their own.";
   pruneCache();
   schedule();
 }
@@ -613,7 +614,7 @@ function render() {
     if (S.off.has(l.id)) continue;
     const data = S.data[l.id], k = l.esports ? "esports" : "sports";
     if (data === undefined) { out[k] += section(l.name, null, `<p class="none">Loading...</p>`); loading = true; continue; }
-    if (data.error) { out[k] += section(l.name, null, `<p class="none">Couldn't reach the feed. Press r to try again.</p>`); continue; }
+    if (data.error) { out[k] += section(l.name, null, `<p class="none">Couldn't reach the feed. <button data-act="retry">Try again</button></p>`); continue; }
     if (!data.length) {
       if (l.id === "lol" && S.lolNext && !S.q && !S.onlyMine) {
         const n = new Date(S.lolNext.when);
@@ -696,6 +697,7 @@ const KEEP = {
 };
 const SOCCER_COLS = ["G", "A", "SHOT", "SOG", "FC", "YC", "RC", "SV"];
 
+const HOME_TITLE = document.title;
 function route() {
   clearTimeout(R.timer);
   const m = location.hash.match(/^#\/g\/(\w+)\/(\d+)$/);
@@ -707,6 +709,7 @@ function route() {
     loadGame();
   } else {
     R.g = null;
+    document.title = HOME_TITLE;
     document.body.classList.remove("game");
     render();
   }
@@ -745,7 +748,8 @@ function renderGame() {
   const g = R.g, s = g.data, out = $("#out");
   $("#dateline").textContent = g.lg.name;
   if (!s) {
-    out.innerHTML = g.err ? `<p class="empty">Couldn't load this game. Press r to try again.</p>` : `<p class="empty">Loading the box score...</p>`;
+    document.title = g.lg.name + " · slate.";
+    out.innerHTML = g.err ? `<p class="empty">Couldn't load this game. <button data-act="retry">Try again</button></p>` : `<p class="empty">Loading the box score...</p>`;
     return;
   }
   const comp = s.header.competitions[0];
@@ -756,6 +760,7 @@ function renderGame() {
   const loc = (c) => c.team.location || c.team.displayName;
   const abbr = {};
   for (const c of [A, H]) abbr[c.team.id] = c.team.abbreviation;
+  document.title = `${A.team.abbreviation} at ${H.team.abbreviation} · slate.`;
 
   // headline, set like a paper: final winner first, otherwise away at home
   let head;
@@ -765,7 +770,9 @@ function renderGame() {
     head = `${esc(loc(w))} ${esc(w.score)}, ${esc(loc(l))} ${esc(l.score)}`;
   }
   const rec = (c) => c.record?.[0]?.summary;
-  const tv = (s.broadcasts || []).map((b) => b.media?.shortName || b.station).filter(Boolean);
+  const mk = { Home: " home", Away: " away" };
+  const bc = comp.broadcasts?.length ? comp.broadcasts : s.broadcasts || [];
+  const tv = bc.map((b) => { const n = b.media?.shortName || b.station; return n && n + (mk[b.market?.type] || ""); }).filter(Boolean);
   const gi = s.gameInfo || {};
   const dek = [
     `<span class="${st.state === "in" ? "livetag" : ""}">${esc(st.state === "pre" ? apTime(new Date(comp.date)) : st.detail)}</span>`,
@@ -977,6 +984,7 @@ function teamStatsHTML(s, A, H) {
 
 $("#out").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "retry") { if (R.g) { R.g.err = false; renderGame(); loadGame(); } else loadAll({ quiet: true }); return; }
   if (!act || !R.g) return;
   if (act === "scoring") R.scoringOnly = !R.scoringOnly;
   if (act === "more") R.limit += 25;

@@ -46,7 +46,7 @@ const summary = {
 const mlbTeam = (h, id, ab, r, hits, e) => ({ homeAway: h, score: r, hits, errors: e, team: { id, abbreviation: ab, location: ab + "town", displayName: ab + "town " + ab },
   linescores: Array.from({ length: 9 }, (_, i) => ({ displayValue: i === 2 ? r : "0" })) });
 const mlb = {
-  header: { competitions: [{ date: iso(-200), status: { type: { state: "post", detail: "Final", shortDetail: "Final" } }, competitors: [mlbTeam("home", "1", "NYY", "3", 7, 1), mlbTeam("away", "2", "BOS", "2", 5, 0)] }] },
+  header: { competitions: [{ date: iso(-200), status: { type: { state: "post", detail: "Final", shortDetail: "Final" } }, broadcasts: [{ market: { type: "National" }, media: { shortName: "FOX" } }, { market: { type: "Home" }, media: { shortName: "YES" } }], competitors: [mlbTeam("home", "1", "NYY", "3", 7, 1), mlbTeam("away", "2", "BOS", "2", 5, 0)] }] },
   boxscore: { teams: [], players: ["1", "2"].map((tid) => ({ team: { id: tid, abbreviation: tid === "1" ? "NYY" : "BOS", displayName: "T" + tid },
     statistics: [{ type: "batting", labels: ["H-AB", "R"], athletes: [{ starter: true, athlete: { id: tid + "b", shortName: "B. Atter" }, stats: ["1-4", "1"] }], totals: ["7-33", "3"] },
                  { type: "pitching", labels: ["IP", "ER"], athletes: [{ starter: true, athlete: { id: tid + "p", shortName: "P. Itcher" }, stats: ["9.0", "2"] }], totals: ["9.0", "2"] }] })) },
@@ -60,7 +60,8 @@ const mlb = {
 const b = await chromium.launch({ executablePath: process.env.CHROME || undefined });
 const p = await b.newPage({ viewport: { width: 900, height: 900 } });
 await p.clock.install({ time: now }); await p.clock.resume();
-const errs = []; p.on("pageerror", (e) => errs.push(e.message)); p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
+const errs = []; p.on("pageerror", (e) => errs.push(e.message)); p.on("console", (m) => m.type() === "error" && !m.text().includes("net::ERR_FAILED") && errs.push(m.text()));
+let nhlFailed = false;
 await p.route("**/*", (r) => {
   const u = r.request().url();
   if (u.startsWith("https://slate.test/")) return r.fulfill({ contentType: "text/html", body: html });
@@ -81,6 +82,7 @@ await p.route("**/*", (r) => {
   if (u.includes("/summary?event=")) return json(summary);
   if (u.includes("getSchedule")) return json(lolSched);
   if (u.includes("getLive")) return json(lolLive);
+  if (u.includes("/nhl/scoreboard") && !nhlFailed) { nhlFailed = true; return r.abort(); }
   for (const k of Object.keys(espn)) if (u.includes("/" + k + "/scoreboard")) return json(espn[k]);
   if (u.includes("scoreboard")) return json({ events: [] });
   return r.abort();
@@ -88,6 +90,8 @@ await p.route("**/*", (r) => {
 await p.goto("https://slate.test/");
 await p.waitForTimeout(800);
 await p.screenshot({ path: "test/a.png", fullPage: true });
+if (!(await p.locator('[data-act="retry"]').count())) errs.push("no retry button after a failed feed");
+else { await p.click('[data-act="retry"]'); await p.waitForTimeout(500); if (await p.locator('[data-act="retry"]').count()) errs.push("retry didn't reload the feed"); }
 console.log((await p.innerText("main")).slice(0, 1500));
 // pick providers + only mine
 await p.click("#opts summary"); await p.click('[data-p="ESPN+"]');
@@ -162,6 +166,8 @@ for (const d of await p.locator("details summary.tmh").all()) await d.click();
 const mt = await p.innerText("main");
 console.log("--- mlb ---\n" + mt.slice(0, 900));
 for (const want of ["Batting", "Pitching", "Top 1st Inning", "Bottom 1st Inning", "Judge homered"]) if (!mt.toLowerCase().includes(want.toLowerCase())) errs.push("mlb page missing: " + want);
+if (!mt.includes("TV: FOX, YES home")) errs.push("mlb page channels missing");
+if ((await p.title()) !== "BOS at NYY · slate.") errs.push("game title " + await p.title());
 for (const bad of ["Pitch 1", "End Batter"]) if (mt.includes(bad)) errs.push("mlb page shows: " + bad);
 const head = await p.locator("table.ls tr").first().innerText();
 if (!/R\s+H\s+E/.test(head)) errs.push("mlb line score head: " + head);
